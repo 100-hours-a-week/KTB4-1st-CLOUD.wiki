@@ -15,7 +15,7 @@
 	- 풀스택(FE/BE) 2명: Spring Boot 및 React 기능 개발 담당
 	- AI 2명: FastAPI 기반 AI 기능 개발 담당
 	- 클라우드 2명: 인프라 구성, 배포 및 운영 자동화 담당
-- **기술 스택:
+- **기술 스택**:
 	- Backend (Java, Spring Boot, Gradle)
 	- Frontend (TypeScript, React, Vite)
 	- AI Server (Python, FastAPI)
