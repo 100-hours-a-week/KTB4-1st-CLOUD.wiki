@@ -13,7 +13,7 @@
 6. 컨테이너 레지스트리 Push
  
 
-## 트리거 정책
+## 제어 정책
 - Path Filtering
   - backend/** 변경 시 Spring Boot CI 구동
   - ai/** 변경 시 FastAPI CI 구동
@@ -26,6 +26,9 @@
 - Concurrency 제어
   - 동일 브랜치/PR에 연속 Push 발생 시 진행 중이던 이전 실행 자동 취소<br>
     => GitHub Actions 큐 낭비 방지
+- 브랜치 보호
+  - main, develop 브랜치에 Direct Push 차단
+  - 반드시 PR을 거쳐야 하며, 지정된 CI 워크플로우가 성공해야 Merge 버튼 활성화
 
 ## 스케줄러 정책
 정기 배포 주기(매주 월요일 오전 10시)와 시스템 유지보수 지원
@@ -41,10 +44,19 @@
 
 ## CI Stages
 1. 코드 품질 검증
-  - Spring Boot: Checkstyle / SpotBugs
-  - FastAPI: Ruff, Flake8 / Black(포맷 및 린트 검사)
-  - React: ESLint, TypeScript 컴파일 검증
-2. 빌드 및 격리 테스트
+  - Spring Boot
+    - SpotBugs: NPE, 자원 미반환 등 잠재적 버그 탐지
+    - PMD: 미사용 변수, 복잡도 높은 코드 탐지
+    - Checkstyle과 같은 코드 스타일 탐지는 BE 인원이 1명이라 개인 IDE 검사로 충분할 것으로 예상
+  - FastAPI
+    - Ruff: Linting, Formatting, import 정리<br>
+      => 타 도구보다 10배 이상 빠르며(1초 미만) 레퍼런스가 많다.
+  - React
+    - ESLint: 선언되지 않은 변수 사용, 잘못된 React Hooks 규칙 준수 등 버그로 이어지는 오류 탐지
+    - Prettier, Biome와 같은 코드 스타일 탐지는 FE 인원이 1명이라 개인 IDE 검사로 충분할 것으로 예상
+    - 레포 루트에 .editorconfig 파일을 정의하여 일관된 규칙으로 Formatting<br>
+      => OS 차이로 인해 줄바꿈이나 들여쓰기 불일치 방지
+ 2. 빌드 및 격리 테스트
   - 종속성 캐싱 활용(Gradle, pip, npm/pnpm 캐시)
   - 외부 의존성(DB) 없이 통과 가능한 단위 테스트 위주 실행<br>
     => DB 연동 테스트 필요 시 Testcontainers 또는 경량 H2/인메모리 DB로 격리하여 실행 속도 보장
