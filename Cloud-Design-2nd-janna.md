@@ -14,10 +14,6 @@
  
 
 ## 제어 정책
-- Path Filtering
-  - backend/** 변경 시 Spring Boot CI 구동
-  - ai/** 변경 시 FastAPI CI 구동
-  - frontend/** 변경 시 React CI 구동
 - Pull Request 트리거(main, develop 브랜치 대상)
   - 빌드, 단위 테스트, 정적 분석 및 Docker 빌드 검증까지만 수행<br>
     => 불필요한 이미지 생성 방지
@@ -45,14 +41,14 @@
 ## CI Stages
 1. 코드 품질 검증
   - Spring Boot
-    - SpotBugs: NPE, 자원 미반환 등 잠재적 버그 탐지
-    - PMD: 미사용 변수, 복잡도 높은 코드 탐지
+    - **SpotBugs**: NPE, 자원 미반환 등 잠재적 버그 탐지
+    - **PMD**: 미사용 변수, 복잡도 높은 코드 탐지
     - Checkstyle과 같은 코드 스타일 탐지는 BE 인원이 1명이라 개인 IDE 검사로 충분할 것으로 예상
   - FastAPI
-    - Ruff: Linting, Formatting, import 정리<br>
+    - **Ruff**: Linting, Formatting, import 정리<br>
       => 타 도구보다 10배 이상 빠르며(1초 미만) 레퍼런스가 많다.
   - React
-    - ESLint: 선언되지 않은 변수 사용, 잘못된 React Hooks 규칙 준수 등 버그로 이어지는 오류 탐지
+    - **ESLint**: 선언되지 않은 변수 사용, 잘못된 React Hooks 규칙 준수 등 버그로 이어지는 오류 탐지
     - Prettier, Biome와 같은 코드 스타일 탐지는 FE 인원이 1명이라 개인 IDE 검사로 충분할 것으로 예상
     - 레포 루트에 .editorconfig 파일을 정의하여 일관된 규칙으로 Formatting<br>
       => OS 차이로 인해 줄바꿈이나 들여쓰기 불일치 방지
@@ -73,7 +69,8 @@
 ## Docker 이미지 관리 전략
 - 레지스트리
   - GHCR(GitHub Container Registry)
-  - GitHub Actions와 권한 연동 지원으로 AWS IAM 키 설정이 불필요하며, 초기 소규모 트래픽에서 무료 대역폭 내 운영 가능
+  - GitHub Actions와 권한 연동 지원으로 AWS IAM 키 설정이 불필요하며, 초기 소규모 트래픽에서 무료 대역폭 내 운영 가능<br>
+    => private 저장소도 GHCR의 스토리지와 전송량 제한 없이 무료(2026.09.08 기준)
   - 최근 5개 이미지까지만 저장<br>
     => 일주일에 main에 병합하여 생성되는 이미지의 수는 3회(평일 2, 주말 1) 정도 예상된다.<br>
     => 배포 중 문제가 발생했을 때 안정성이 검증된 버전으로 즉각 롤백하기에 일주일 전(현 버전 - 3)으로 돌리기 위해 5개로 설정
@@ -83,7 +80,9 @@
     - Major: 기존 버전과 호환되지 않는 변화나 API 변경
     - Minor: 기존 기능과 호환되며 새로운 기능 추가
     - Patch: 기존 기능의 버그 수정이나 성능 개선
-  - 메타데이터: 이미지 라벨에 빌드 타임스탬프, 커밋 작성자, Git SHA를 OCI(Open Container Initiative) 표준으로 주입
+  - 메타데이터: 이미지 라벨에 빌드 타임스탬프, 커밋 작성자, Git SHA를 OCI(Open Container Initiative) 표준으로 주입<br>
+    => 운영 환경에서 장애 발생 시 Git 로그 추적 용이<br>
+    => OCI 표준 사용 시 보안 스캐닝, CI/CD 도구들이 별도 추가 설정이나 손실 없이 일관되게 분석 가능
 - 이미지 다이어트
   - Multi-stage build로 빌드 도구를 최종 런타임 이미지에서 제외
   - 경량 베이스 이미지 채택(alpine, slim)
