@@ -160,8 +160,8 @@ CI 환경은 아래 세 가지로 나뉜다.
 | `feat -> dev` PR    | 정적 분석, 단위 테스트, 빌드, docker image build | 검증용, docker image push 없음          |
 | `dev` push(merge)   | docker image build, push              | 태그: dev-\<commit SHA\>, dev-latest |
 | `dev -> main` PR    | 전체 테스트, docker image build            | 주 1회 정기 배포 전, 검증용, push 없음         |
-| `main` push(merge)  | docker image build, push              | 태그: Semantic Version + commit SHA  |
 | `hotfix -> main` PR | 정적 분석, 단위 테스트, 빌드, docker image build | 긴급 버그 수정, 검증용, push 없음             |
+| `main` push(merge)  | docker image build, push              | 태그: Semantic Version + commit SHA  |
 
 - PR 단계에서는 merge가 거절되어 코드가 수정될 수 있으므로 Docker Image를 build만 하고 push하지 않는다.
 	- PR 단계에서 Docker Image를 build하는 이유는, PR 단계에서 build 실패를 확인하지 못하고 dev나 main에 merge되면 dev, main 브랜치가 배포 가능하지 않은 상태가 되어, 배포 가능한 상태와 그렇지 않은 상태를 따로 구분해야 하기 때문이다.
@@ -241,19 +241,26 @@ docker build 단계 중
 
 ## 1) PR 단계 실패
 
-- RP시 CI: 정적 분석, 테스트, 빌드, Docker Image 빌드
+- RP시 CI: 정적 분석, 단위/전체 테스트, 빌드, Docker Image 빌드
 - PR 단계 CI가 실패하는 경우, 배포 가능한 코드만 통합해야 하므로 merge를 막음
 - 따로 알림은 발송하지 않고 PR 작성자가 확인
+
+## 2) dev push 실패
+
+- dev push 이후 CI: Docker Image 빌드, Docker Image push
+- dev push가 실패하는 경우, 운영에는 영향이 없으나 PR 단계에서 Docker Image 빌드를 통과했으므로, 1회 재시도 하며 실패 시 워크플로우 중단
+- 이후 인프라 담당자(tobby/janna)가 대응한다.
 
 ## 2) main push 이후 실패
 
 - main push 이후 CI: 전체 테스트, Docker Image 빌드, Docker Image push
 - main push 단계가 실패하는 경우, 팀 디스코드에 Webhook으로 CI 실패 알림을 보낸다.
-- 알림을 확인한 인프라 담당자(tobby/janna)가 대응 주체가 된다.
+- 알림을 확인한 인프라 담당자(tobby/janna)가 대응한다.
 
-main push 실패 대응 정책
+**main push 실패 대응 정책**
 
-
+- main push를 실패해도 실제 이미지 registry에 push되지 않으므로 운영 서버에는 문제가 없다.(롤백 필요 없음)
+- main push 실패 알림을 받은 인프라 담당자는 로그 확인 후 원인을 파악하여 해결 후 워크플로우를 재실행한다.
 
 
 
