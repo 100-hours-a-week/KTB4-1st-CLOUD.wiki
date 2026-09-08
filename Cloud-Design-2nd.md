@@ -165,7 +165,7 @@ CI 환경은 아래 세 가지로 나뉜다.
 | ------------------- | ------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | `feat -> dev` PR    | 정적 분석, 단위 테스트, 빌드, docker image build | 검증용, docker image push 없음                                                                                |
 | `dev` push(merge)   | docker image build, push              | 태그: dev-\<commit SHA\>, dev-latest                                                                       |
-| `dev -> main` PR    | 전체 테스트                                | 주 1회 정기 배포 전, 검증용, push 없음                                                                               |
+| `dev -> main` PR    | 전체 테스트                                | 주 1회 정기 배포 전, 검증용                                                                                        |
 | `hotfix -> main` PR | 정적 분석, 단위 테스트, 빌드, docker image build | 긴급 버그 수정, 검증용, push 없음                                                                                   |
 | `main` push(merge)  | docker image build, push              | 태그: Semantic Version<br>메타데이터: 이미지 라벨에 빌드 타임스탬프, 커밋 작성자, Git SHA를 OCI(Open Container Initiative) 표준으로 주입 |
 
@@ -205,7 +205,7 @@ CI 환경은 아래 세 가지로 나뉜다.
 
 ## 3) CI Stages
 
-> ![NOTICE]
+> [!NOTICE]
 > GitHub Actions의 private 레포는 GitHub-hosted 러너에 월별 2,000분과 스토리지는 무료다.
 > => 불필요한 작업을 최소화하여 시간과 리소스를 절약해야 한다.
 
