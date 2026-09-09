@@ -284,8 +284,8 @@ CI 환경은 아래 세 가지로 나뉜다.
 
 **메타데이터**
 
-	  - 메타데이터: 이미지 라벨에 빌드 타임스탬프, 커밋 작성자, Git SHA를 OCI(Open Container Initiative) 표준으로 주입<br>
-    => 운영 환경에서 장애 발생 시 Git 로그 추적 용이<br>
+  - 메타데이터: 이미지 라벨에 빌드 타임스탬프, 커밋 작성자, Git SHA를 OCI(Open Container Initiative) 표준으로 주입
+    => 운영 환경에서 장애 발생 시 Git 로그 추적 용이
     => OCI 표준 사용 시 보안 스캐닝, CI/CD 도구들이 별도 추가 설정이나 손실 없이 일관되게 분석 가능
 
 **main 배포시 Semantic Version 책정 규칙**
