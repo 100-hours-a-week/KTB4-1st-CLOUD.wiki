@@ -175,7 +175,7 @@
 - 백엔드 & AI 서버
   - Java와 Python의 서로 다른 런타임 의존성 충돌을 방지하며, 외부 LLM을 호출하는 AI 서버의 병목이 백엔드로 전파되지 않아야 한다.
   - [결론] 따라서 백엔드와 AI 서버는 각각 독립된 Docker 컨테이너로 배포한다.
-- DB(MySQL, MongoDB, Redis)
+- DB(MySQL, Redis)
   - 컨테이너는 종료 시 내부 데이터가 소멸된다. 관리형 서비스를 사용하면 추가 비용이 발생된다.(RDS 월 $21)
   - [결론] 비용 절감을 위해 DB와 Redis를 각각 컨테이너로 직접 띄우되, 인스턴스의 디스크(EBS)와 볼륨을 연결해 데이터 영속성을 보장한다.
 
@@ -198,12 +198,6 @@
 - **MySQL: 256MB**
     
     - BufferPool 축소, 최대 Connection 제한 등 설정으로 220MB 선에서 부팅 예상
-
-- **MongoDB: 512MB**
-    
-    - WiredTiger 엔진의 내부 캐시 하한선이 216MB
-    - 캐시 외에 엔진 바이너리와 스택, 연결 메모리가 추가되어 실제 약 500MB까지 점유
-    - 강제로 축소할 수도 있지만, 리눅스 Swap 메모리 설정을 고려하는 등 OOM Kill을 방지하는 복잡도가 증가하기에 안정적으로 최소 512MB 확보
 
 - **FastAPI: 512MB**
     
@@ -260,12 +254,11 @@ small과 medium을 현재 상황에서 명확히 결정하기에는 개발 팀�
 
 EBS 마운트 경로 아래 디렉터리 생성
 ```
-sudo mkdir -p /data/mysql /data/mongodb /data/nginx/conf.d /data/nginx/certbot /data/frontend
+sudo mkdir -p /data/mysql /data/nginx/conf.d /data/nginx/certbot /data/frontend
 ```
 컨테이너 내부 UID에 맞춘 권한 설정
 ```
 sudo chown -R 999:999 /data/mysql
-sudo chown -R 999:999 /data/mongodb
 sudo chmod 755 /data/frontend
 ```
 </div>
@@ -316,34 +309,6 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
-    networks:
-      - backend-net
-
-  # 채팅 DB
-  mongodb:
-    image: mongo:7.0
-    container_name: mongodb
-    restart: unless-stopped
-    stop_grace_period: 30s
-    environment:
-      MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME}
-      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD}
-      TZ: Asia/Seoul
-    # WiredTiger 캐시를 256MB로 명시적 제한하여 OOM Crash 방지
-    command: ["mongod", "--wiredTigerCacheSizeGB", "0.25"]
-    volumes:
-      - /data/mongodb:/data/db
-    deploy:
-      resources:
-        limits:
-          memory: 512M
-    healthcheck:
-      test: ["CMD-SHELL", "mongosh --eval 'db.adminCommand(\"ping\")' --quiet"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 20s
-    logging: *default-logging
     networks:
       - backend-net
 
@@ -403,8 +368,7 @@ services:
       - SPRING_PROFILES_ACTIVE=prod
       - SPRING_DATASOURCE_URL=jdbc:mysql://mysql:3306/${MYSQL_DATABASE}?useSSL=false&allowPublicKeyRetrieval=true
       - SPRING_DATASOURCE_USERNAME=${MYSQL_USER}
-      - SPRING_DATASOURCE_PASSWORD=${MYSQL_PASSWORD}
-      - SPRING_DATA_MONGODB_URI=mongodb://${MONGO_INITDB_ROOT_USERNAME}:${MONGO_INITDB_ROOT_PASSWORD}@mongodb:27017/${MONGO_DATABASE}?authSource=admin
+      - SPRING_DATASOURCE_PASSWORD=${MYSQL_PASSWORD}authSource=admin
       - SPRING_DATA_REDIS_HOST=redis
       - SPRING_DATA_REDIS_PORT=6379
       - SPRING_DATA_REDIS_PASSWORD=${REDIS_PASSWORD}
@@ -415,8 +379,6 @@ services:
     depends_on:
       mysql:
         condition: service_healthy # MySQL 핑 응답 확인 후 구동 시작
-      mongodb:
-        condition: service_healthy
       redis:
         condition: service_healthy
       fastapi:
