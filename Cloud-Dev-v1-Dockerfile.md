@@ -20,15 +20,57 @@
 		- ARM용 이미지를 빌드하기 위해서는 ARM 러너를 따로 사용하거나 QEMU buildx로 크로스 빌드 필요(네이티브 빌드에 비해 느림)
 		- 따라서 Github Actions에서 runs on으로 네이티브 arm64 러너를 사용해 빌드한다
 - 실제 코드가 나중에 들어와도 변경 없이 빌드할 수 있어야 함
-- 레이어 캐싱
+- ~~레이어 캐싱~~
 - 환경 변수는 런타임에 주입
 	- NEXT.js의 NEXT_PUBLIC_ 제외
-- 보안 설정
+- ~~보안 설정~~
 	- non root 유저 실행
-- 종료 처리
+- ~~종료 처리~~
 	- 새 버전 배포시 진행 중인 요청을 마무리하고 종료(graceful shutdown)
 - HEALTHCHECK은 docker compose에서 관리해, 어느 쪽이 롤백의 트리거가 되었는지 추적하기 쉽도록 한다.
 
+## 프론트엔드 Dockerfile
 
+```Dockerfile
+FROM node:22-alpine AS builder
 
+WORKDIR /app
+
+COPY . .
+
+RUN npm install
+RUN npm run build
+
+FROM node:22-alpine AS runner
+
+WORKDIR /app
+
+ENV HOSTNAME=0.0.0.0
+
+COPY --from=builder /app/.next/standalone ./
+COPY --from=builder /app/.next/static ./.next/static
+COPY --from=builder /app/public ./public
+
+EXPOSE 3000
+CMD ["node", "server.js"]
+```
+
+- 이미지 크기를 줄이기 위해, NextJS의 standalone 모드와 멀티 스테이지 빌드를 사용한다.
+
+## AI Dockerfile
+
+```Dockerfile
+FROM python:3.12-slim
+
+WORKDIR /app
+
+COPY . .
+
+RUN pip install --no-cache-dir -r requirements.txt
+
+EXPOSE 8000
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+```
+
+- pip 캐시를 이미지에 저장하지 않기 위해 `--no-cache-dir`로 install한다.
 
