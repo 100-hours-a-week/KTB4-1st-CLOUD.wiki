@@ -102,6 +102,7 @@ CMD ["node", "server.js"]
 - `ENV HOSTNAME=0.0.0.0` — standalone `server.js`는 기본적으로 localhost에 바인딩한다. 0.0.0.0으로 열지 않으면 Nginx 컨테이너에서 접근할 수 없다
 - `npm install` 대신  `npm ci` — lock 파일 그대로 설치
 - 앱이 레포 루트가 아닌 하위 디렉터리(`ktb_agile_frontend/`)에 있으므로 Dockerfile을 하위 디렉토리에 두었다.
+- [Frontend Dockerfile PR](https://github.com/100-hours-a-week/KTB4-1st-FE/pull/1)
 
 ## AI Dockerfile
 
@@ -123,6 +124,7 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
 - `--no-cache-dir` — pip이 내려받은 wheel을 `~/.cache/pip`에 저장하는데 이것이 레이어에 남으므로 애초에 만들지 않도록 설정한다
 - `--host 0.0.0.0` — uvicorn의 기본 바인딩은 `127.0.0.1`이며, 그대로 두면 컨테이너 자신만 접속할 수 있어 백엔드 컨테이너의 요청이 닿지 않는다
 - AI 서버는 백엔드만 호출하므로 compose에서 `ports:`를 공개하지 않고 내부 네트워크로만 둔다
+- [AI Dockerfile PR](https://github.com/100-hours-a-week/KTB4-1st-AI/pull/1)
 
 ## 실제 코드 반영 시 확인할 조건
 
