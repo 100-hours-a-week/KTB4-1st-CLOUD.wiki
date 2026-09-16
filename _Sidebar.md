@@ -1,0 +1,32 @@
+## 위키 메뉴
+
+- [[홈|Home]]
+- [1팀 위키(바로가기)](https://github.com/100-hours-a-week/KTB4-1st-wiki/wiki)
+
+## 클라우드 설계
+
+- [[0단계. 단계별 트래픽 가설|Cloud-Design-0]]
+- [[1단계. EC2 + Docker Compose 기반 초기 배포 설계|Cloud-Design-1st]]
+- [[2단계. CI(지속적 통합) 파이프라인 설계|Cloud-Design-2nd]]
+- [[3단계. CD(지속적 배포) 파이프라인 설계|Cloud-Design-3rd]]
+- [[4단계. 컨테이너 기반 서비스 확장 및 운영 자동화 설계|Cloud-Design-4th]]
+
+### 개별 문서
+
+tobby
+
+- [[1단계|Cloud-Design-1st-tobby]]
+- [[2단계|Cloud-Design-2nd-tobby]]
+- [[3단계|Cloud-Design-3rd-tobby]]
+- [[4단계|Cloud-Design-4th-tobby]]
+
+janna
+
+- [[1단계|Cloud-Design-1st-janna]]
+- [[2단계|Cloud-Design-2nd-janna]]
+- [[3단계|Cloud-Design-3rd-janna]]
+- [[4단계|Cloud-Design-4th-janna]]
+
+## 클라우드 개발
+
+- [[v1 Dockerfile|Cloud-Dev-v1-Dockerfile]]
