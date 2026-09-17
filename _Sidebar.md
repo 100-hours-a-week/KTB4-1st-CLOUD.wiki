@@ -30,3 +30,9 @@ janna
 ## 클라우드 개발
 
 - [[v1 Dockerfile|Cloud-Dev-v1-Dockerfile]]
+
+### CI
+
+- [[v1 CI - FE|Cloud-Dev-1st-CI-FE]]
+- [[v1 CI - BE|Cloud-Dev-1st-CI-BE]]
+- [[v1 CI - AI|Cloud-Dev-1st-CI-AI]]
