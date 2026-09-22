@@ -30,6 +30,8 @@ janna
 ## 클라우드 개발
 
 - [[v1 Dockerfile|Cloud-Dev-v1-Dockerfile]]
+- [[v1 IaC 도입 및 구성|Cloud-Dev-1st-IaC]]
+- [[v1 SLI/SLO 설계|Cloud-Dev-1st-SLI-SLO]]
 
 ### CI
 
