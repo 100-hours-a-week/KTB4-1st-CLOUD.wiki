@@ -12,10 +12,10 @@
 | --------------- | ------------------------------------- |
 | 인스턴스            | EC2 `t4g.small` (ARM, 2 vCPU / 2 GiB) |
 | 스토리지            | 루트 볼륨 30GB (DB 데이터 + 스왑, 별도 볼륨 없이 통합) |
-| 도메인             | `bakkucca.com`                        |
+| 도메인             | `bakkucca.com`, `www.bakkucca.com`(CNAME) |
 | IAM (User)      | User + Group, 정책 직접 부여                |
 | IAM (EC2)       | Instance Profile Role                 |
-| S3              | 업로드 이미지 버킷, dev 테스트 버킷, tfstate 저장 버킷 |
+| S3              | 업로드 이미지 버킷 1개(`bakkucca-uploads`) + 그 버킷 전용 dev 테스트 계정(User) |
 | HTTPS 인증서       | Let's Encrypt                         |
 | Terraform state | S3                                    |
 
@@ -93,7 +93,7 @@ infra/v1/
 ├── iam.tf                        # Infra-Admin Group+User(정책 직접 부여), EC2 Instance Profile Role
 ├── s3.tf                          # 업로드 이미지 버킷 + 백엔드 로컬 테스트용 IAM User
 ├── compute.tf                   # AMI data source, Key Pair, EC2(t4g.small, EBS 30GB), EIP
-├── dns.tf                         # Route53 zone data source, A 레코드(도메인 → EIP)
+├── dns.tf                         # Route53 zone data source, A 레코드(bakkucca.com → EIP), CNAME(www → bakkucca.com)
 ├── outputs.tf                 # terraform 실행 후 출력값 정의
 ├── terraform.tfvars.example   # git에 올린는 tfvar 예시값
 └── terraform.tfvars            # 실제 값(IP, 키 경로), git에는 안 올라감
