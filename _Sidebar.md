@@ -38,3 +38,7 @@ janna
 - [[v1 CI - FE|Cloud-Dev-1st-CI-FE]]
 - [[v1 CI - BE|Cloud-Dev-1st-CI-BE]]
 - [[v1 CI - AI|Cloud-Dev-1st-CI-AI]]
+
+### CD
+
+- [[v1 CD|Cloud-Dev-1st-CD]]
