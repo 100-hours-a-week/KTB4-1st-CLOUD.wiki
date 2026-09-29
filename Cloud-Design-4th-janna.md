@@ -152,19 +152,69 @@ BFF (Route Handlers / Server Actions) | 브라우저 ➔ Next.js 서버 ➔ 백�
 
 
 ## DB(MySQL) 확장 설계
+
+### 정량적 부하 모델 역산 (워크로드 산정)
+$QPS_{peak} = RPS_{peak} \times (\text{요청당 평균 DB 쿼리 수})$<br>
+- Peak RPS: 80 RPS 중 정적 캐싱(S3/CloudFront)을 제외하고 백엔드로 유입되는 동적 API 요청은 약 50~70 RPS
+- 요청당 쿼리 수: 일반적인 CRUD 및 인증 확인을 거치는 웹 트랜잭션은 요청 1회당 평균 3~5개의 쿼리 유발 (JPA Fetch Join 및 N+1 최적화 전제)
+- 산출된 요구 성능
+  - Peak Read QPS: $70 \times 4 \times 0.8 \approx 224 \sim 300\ \text{QPS}$
+  - Peak Write TPS: $70 \times 0.2 \approx 14 \sim 25\ \text{TPS}$
+- Active Working Set (메모리 적재 대상 데이터 크기):DAU 4만 명의 유저 세션 메타데이터, 최근 등록된 물물교환 게시글 10,000건, 활성 채팅방 메타데이터 및 카테고리 인덱스의 총합은 약 1.5GB ~ 2.2GB.
+
+
 비교 항목 | AWS RDS MySQL (db.t4g.medium 기준) | EC2 Docker 직접 설치 (t4g.medium 기준)
 -- | -- | --
-월 예상 비용 | 약 $38 (Single-AZ) ~ $76 (Multi-AZ) | 약 $25 (인스턴스 + EBS)
+월 예상 비용 | 약 $38 (Single-AZ) ~ $76 (Multi-AZ) | 약 $19 (인스턴스 + EBS)
 백업 / 복구 | 자동 스냅샷 및 특정 시점 복구(PITR) 기본 제공 | cron, shell script, S3 업로드 파이프라인 직접 구축
 고가용성 (HA) | Multi-AZ 클릭 한 번으로 자동 동기화 및 자동 Failover | MHA, Orchestrator 또는 수동 복구 스크립트 운영 필요
 운영 공수 | 매우 낮음 (인프라 인원 2명 환경에 최적) | 매우 높음 (OS 패치, 디스크 용량 증설, 엔진 장애 대응)
 최종 판정 | 도입 | X
 
-인프라 관리자가 2명인 상황에서 EC2 위에 도커로 DB를 띄우면, 컨테이너 비정상 종료, 데이터 파일 깨짐, Disk Full 장애 발생 시 실시간 복구(MTTR)가 불가능하여 서비스 장애로 직결된다.<br>
+<details>
+  <summary>Point-In-Time Recovery</summary>
+  <div markdown="1">
+
+**데이터베이스나 시스템을 과거 특정 순간(초 단위)의 상태로 되돌리는 데이터 복구 기술**
+
+- Amazon RDS는 트랜잭션 로그를 5분마다 지속적으로 백업한다.
+- 가장 가까운 이전 전체 백업을 복원한 뒤, 트랜잭션 로그(데이터 변경 사항을 실시간으로 기록)를 순차적으로 replay하여 목표 시점을 맞춘다.
+- 기존 DB에 덮어씌워지는 것이 아니라, 새로운 엔드포인트를 가진 DB 인스턴스가 생성된다.<br>
+=> 복구 후 애플리케이션의 엔드포인트 설정을 변경해야 할 수 있다.<br>
+- 필요 상황
+  - 실수로 중요한 데이터를 삭제했을 때<br>
+  - 잘못된 데이터 수정이나 배포 오류로 시스템 손상이 발생했을 때<br>
+  - 외부 공격 직전의 안전한 상태로 되돌릴 때<br>
+  </div>
+</details>
+
+
+DB 전문가가 없고, 인프라 관리자가 2명인 상황에서 EC2 위에 도커로 DB를 띄우면, 컨테이너 비정상 종료, 데이터 파일 깨짐, Disk Full 장애 발생 시 실시간 복구(MTTR)가 어려워서 서비스 장애로 직결된다.<br>
 EC2 대비 월 15$~30$ 추가 지출이 발생하지만, RDS가 제공하는 자동화된 특정 시점 복구(PITR)와 백업, 스토리지 자동 확장, 파라미터 템플릿 관리는 2인 인프라 팀이 부담해야 할 유지보수 비용을 90% 이상 흡수하기에 당장 추가 인원 보충이 어려운 상황에서는 가치 대비 적은 비용이다.
 
 ### Read Replica 대신 Multi-AZ Standby 우선 도입
-단순 Read Replica(비동기 복제)는 Primary DB가 죽었을 때 자동으로 Primary로 승격(Failover)되지 않는다.<br>
-개발자가 수동으로 승격시키고, Spring Boot의 DB 주소를 변경해 재배포해야 하므로 다운타임이 수십 분 이상 발생한다.<br>
-또한 비동기 복제 특성상 Primary 장애 직전 트랜잭션이 유실될 수 있다.<br>
-Peak 80 RPS 수준에서는 단일 인스턴스로도 Read/Write 처리가 충분하다. 현재 시급한 것은 읽기 트래픽 분산이 아니라 단일 장애점(SPOF) 제거 및 데이터 유실 없는 무중단 복구이므로 Multi-AZ Standby를 우선 도입한다.
+- 단순 Read Replica(비동기 복제)는 Primary DB가 죽었을 때 자동으로 Primary로 승격(failover)되지 않는다.
+- 개발자가 수동으로 승격시키고, Spring Boot의 DB 주소를 변경해 재배포해야 하므로 다운타임이 수십 분 이상 발생한다.
+- 비동기 복제 특성상 Primary 장애 직전 트랜잭션이 유실될 수 있다.
+
+Peak 80 RPS 수준에서는 단일 인스턴스로도 Read/Write 처리가 충분하다.<br>
+현재 중요한 것은 읽기 트래픽 분산이 아니라 **단일 장애점(SPOF) 제거 및 데이터 유실 없는 무중단 복구**이므로 Multi-AZ Standby를 우선 도입한다.<br>
+=> 평소에 Read 쿼리를 처리하지 않는 Hot Standby 상태이므로 비용이 2배로 증가한다.
+=> Standby와 Primary 전환(failover) 중 약 1분의 중단이 발생한다.
+
+### 인스턴스 및 스토리지
+
+인스턴스 사양 | vCPU / RAM | Sysbench OLTP Read/Write QPS (p95 < 5ms) | Buffer Pool 가용량 | 월 비용 (Single-AZ / Multi-AZ) | 판정
+-- | -- | -- | -- | -- | --
+db.t4g.small | 2 vCPU / 2GB | ~800 QPS | 약 1.3GB (OS 경합 위험) | $19 / $38 | 용량 부족 (Working Set 초과)
+db.t4g.medium | 2 vCPU / 4GB | ~2,200 QPS | 약 2.8GB (안정적 적재) | $38 / $76 | 최적 (권장)
+db.t4g.large | 2 vCPU / 8GB | ~4,500 QPS | 약 5.8GB (초과 스펙) | $76 / $152 | 예산 여유 시 고려
+db.m7g.large | 2 vCPU / 8GB (전용 코어) | ~6,000+ QPS | 약 6.0GB | $124 / $248 | 오버엔지니어링
+
+**인스턴스: `db.t4g.medium`**(2vCPU, 4GB RAM)
+- 
+
+**스토리지: AWS EBS gp3**(최소 50GB, 3,000 IOPS, 125 MB/s)
+- 다른 요소(기존 구성의 타 DB, OS 등)들과 완전히 격리한다.
+- 3,000는 80 RPS의 쓰기 작업에 충분하다.
+
