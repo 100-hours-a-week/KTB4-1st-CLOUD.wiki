@@ -128,18 +128,44 @@ v1에서는 JWT의 리프레시 토큰을 MySQL에서 관리하고 로그인 세
 
 ### Redis 설계
 
-Refresh Tooken과 로그인 세션의 크기와 개수를 아래와 같이 가정한다.
+> [!IMPORTANT] 결론
+> **ElastiCache Serverless(Valkey)를 사용한다. 월 약 $8~12로 선택지 중 가장 저렴하고, 여러 AZ 복제와 자동 전환이 기본으로 포함된다.**
 
-| 항목                      | 개수 가정                           | 크기 가정 | 합계          |
-| ----------------------- | ------------------------------- | ----- | ----------- |
-| Refresh Token (TTL 14일) | 14일 안에 로그인한 사용자 최대 20만 (MAU 전체) | 0.5KB | 약 100MB     |
-| 로그인 세션                  | DAU 4만                          | 1KB   | 약 40MB      |
-| **합계**                  |                                 |       | **약 140MB** |
+Refresh Token과 로그인 세션의 크기와 개수를 아래와 같이 가정한다. 키 크기는 백엔드 구현에 따라 달라지므로 가정값이다.
+
+| 항목                      | 개수 가정                           | 크기 가정 | 합계      |
+| ----------------------- | ------------------------------- | ----- | ------- |
+| Refresh Token (TTL 14일) | 14일 안에 로그인한 사용자 최대 20만 (MAU 전체) | 0.5KB | 약 100MB |
+| 로그인 세션                  | DAU 4만                          | 1KB   | 약 40MB  |
+| 합계                      |                                 |       | 약 140MB |
+- 처리량: Peak 80 RPS에서 요청마다 Redis 명령을 1~2번 보내도 초당 최대 160건이다. Redis는 작은 노드에서도 초당 수만 건을 처리하므로 처리량에는 문제가 없다고 판단했다. [spare_cores-t3 nano redis 벤치마크](https://sparecores.com/server/aws/t3.nano)
+- 장애 허용 기준: Redis에서 로그인 세션과 JWT 리프레시 토큰만을 관리하므로, 데이터는 유실되도 괜찮다.(재로그인이 필요) 그러나 Redis가 멈춘다면 인증이 필요한 모든 요청이 불가능해지므로 허용할 수 없다.
+
+직접 운영(EC2)과 관리형(ElastiCache)을 비교했다. 서울 리전 공식 요금 기준이며, 한 달은 730시간으로 계산했다.
 
 
-### Redis Multi-AZ 통신 방법
+| 방식                                | 구성                              |   월 비용 | 자동 전환 | 추가 관리                                       |
+| --------------------------------- | ------------------------------- | -----: | :---: | ------------------------------------------- |
+| EC2 직접, replica 사용                | t4g.micro × 2 + gp3 20GB × 2    |  약 $19 |  없음   | 복제 설정, 백업, 패치, 장애 시 사람이 replica를 승격해야함      |
+| EC2 직접, Sentinel 사용               | t4g.micro × 3 + EBS             |  약 $28 |  있음   | Sentinel 3대 구성, 클라이언트를 Sentinel 방식으로 설정, 전환 |
+| ElastiCache 노드, Redis OSS         | cache.t4g.micro × 2 ($0.024/h)  |  $35.0 |  있음   | 서브넷 그룹, 파라미터 그룹                             |
+| ElastiCache 노드, Valkey            | cache.t4g.micro × 2 ($0.0192/h) |  $28.0 |  있음   | 위와 동일                                       |
+| ElastiCache Serverless, Redis OSS | 최소 1GB 과금 ($0.151/GB-h)         | 약 $110 |  있음   | 없음                                          |
+| ElastiCache Serverless, Valkey    | 약 0.14GB ($0.101/GB-h)          |  약 $12 |  있음   | 없음                                          |
 
-Redis를 하나의 AZ에만 둔다면, 해당 Redis에 장애가 발생했을 때, 로그인 
+- EC2 요금: [t4g.micro $0.0104/h](https://aws.amazon.com/ko/ec2/pricing/on-demand/), [gp3 GB당 월 약 $0.09](https://aws.amazon.com/ko/ebs/pricing/)
+- Serverless Valkey 저장 요금: 0.14GB × $0.101 × 730 ≈ $10.3
+- Serverless Valkey 처리 요금: 1KB 이하 단순 읽기, 쓰기는 명령당 1 ECPU. 160 명령(80 RPS × 명령 2개)을 하루 종일 받는다고 크게 잡아도 월 4.2억 ECPU × $0.0027/백만 ECPU = 약 $1.1
+- [AWS Elacticache pricing](https://aws.amazon.com/ko/elasticache/pricing/)
+- EC2로 직접 운영하는 것은 저렴하지 않고, 사람이 replica를 승격하거나 redis를 최소 3대로 구성해야 한다. 또한 Redis 구성이나 백업, 전환 등을 전부 관리해야 한다.
+- Elasticache 중에서 Serverless Valkey는 그중에서 가장 저렴하고 여러 AZ에 복제되므로 AZ 배치를 따로 설계할 필요가 없다.
+	- 다만 이후 트래픽이 더욱 성장하는 경우, 저장 데이터가 늘어나는 만큼 Serverless 사용 비용이 늘어나므로 노드 방식이 더 저렴해질 수 있다. (e.g. MAU 500만 -> Refresh Token 2.5GB -> 최소 $184/월)
+
+Redis Multi-AZ 통신 방법
+
+- 백엔드는 엔드포인트 주소 하나로 접속한다. 어느 노드가 primary인지, 전환이 일어났는지는 AWS가 관리한다.
+- Redis는 인터넷으로 나갈 일이 없으므로 프라이빗 서브넷에 둔다. 보안그룹은 6379 포트를 백엔드 보안그룹에서만 받는다.
+- AZ 간 전송 비용은 판단 요소가 아니다. 요청당 1KB를 주고받고 80 RPS가 하루 종일 Redis를 친다고 크게 잡아도 월 약 207GB이고, 절반이 AZ를 넘어도 약 104GB × 방향당 $0.01 × 2 = 약 월 $2다.
 
 # 5. 백엔드 서버 용량 설계
 
