@@ -212,6 +212,7 @@ db.t4g.large | 2 vCPU / 8GB | ~4,500 QPS | 약 5.8GB (초과 스펙) | $76 / $15
 db.m7g.large | 2 vCPU / 8GB (전용 코어) | ~6,000+ QPS | 약 6.0GB | $124 / $248 | 오버엔지니어링
 
 **인스턴스: `db.t4g.medium`**(2vCPU, 4GB RAM)
+- `db.t4g.medium`의 4GB 메모리 중 70~75%인 약 2.8GB를 innodb_buffer_pool_size로 할당하면, 바운딩된 Working Set(1.5~2.2GB) 전체가 메모리에 상주하여 Buffer Pool Hit Ratio를 95% 이상으로 유지할 수 있다.
 - 
 
 **스토리지: AWS EBS gp3**(최소 50GB, 3,000 IOPS, 125 MB/s)
