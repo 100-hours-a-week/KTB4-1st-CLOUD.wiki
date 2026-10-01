@@ -174,6 +174,10 @@ Refresh Token과 로그인 세션의 크기와 개수를 아래와 같이 가정
 <details>
 <summary> CJ 메조미디어 2026년 20대, 30대 인터넷 이용 시간 자료 </summary>
 
+<img width="720" height="428" alt="image" src="https://github.com/user-attachments/assets/062764d9-a5f3-49fe-89ed-4df7e6a3f67a" />
+
+<img width="720" alt="image" src="https://github.com/user-attachments/assets/45e737cd-4123-4cbc-a0ec-fabccc1dbacd" />
+
 
 - [20대 자료 (링크)](https://cdn.cjmezzomedia.com/attach-file/insight-m/01_MezzoMedia_2026_Target_Report_2029_20260428095537.pdf)
 - [30대 자료 (링크)](https://cdn.cjmezzomedia.com/attach-file/insight-m/01_MezzoMedia_2026_Target_Report_3039_20260428095605.pdf)
