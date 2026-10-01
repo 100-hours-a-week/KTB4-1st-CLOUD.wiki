@@ -212,10 +212,26 @@ db.t4g.large | 2 vCPU / 8GB | ~4,500 QPS | 약 5.8GB (초과 스펙) | $76 / $15
 db.m7g.large | 2 vCPU / 8GB (전용 코어) | ~6,000+ QPS | 약 6.0GB | $124 / $248 | 오버엔지니어링
 
 **인스턴스: `db.t4g.medium`**(2vCPU, 4GB RAM)
-- `db.t4g.medium`의 4GB 메모리 중 70~75%인 약 2.8GB를 innodb_buffer_pool_size로 할당하면, 바운딩된 Working Set(1.5~2.2GB) 전체가 메모리에 상주하여 Buffer Pool Hit Ratio를 95% 이상으로 유지할 수 있다.
-- 
+- `db.t4g.medium`의 4GB 메모리 중 70-75%인 약 2.8GB를 innodb_buffer_pool_size로 할당하면, 바운딩된 Working Set(1.5-2.2GB) 전체가 메모리에 상주하여 Buffer Pool Hit Ratio를 95% 이상으로 유지할 수 있다.
+- 최대 2,200 QPS를 소화할 수 있으므로, 현재 요구치인 300 QPS는 한계치의 약 14%이기에 트래픽 스파이크에 안정적으로 대응할 수 있다.
+- burstable 인스턴스 특성상 CPU 크레딧 고갈 시 성능이 20%로 저하될 위험이 있다. 14% 사용률이면 상시 크레딧이 축적되어 현재 운영 환경에서 효율적이다.
 
-**스토리지: AWS EBS gp3**(최소 50GB, 3,000 IOPS, 125 MB/s)
+**스토리지: AWS EBS gp3**(기본 50GB, 3,000 IOPS, 125 MB/s)
 - 다른 요소(기존 구성의 타 DB, OS 등)들과 완전히 격리한다.
-- 3,000는 80 RPS의 쓰기 작업에 충분하다.
+- I/O 요구량
+  - Read I/O: 
+  - Write I/O: 
+  - 합산:
+- 기본 제공걍인 3,000 IOPS는 80 RPS의 쓰기 작업에 충분하다.
 
+### HikariCP 및 커넥션 최적화
+커넥션 수가 CPU 코어 수를 초과해 과도해지면 Context Switching과 CPU 캐시 라인 무효화로 인해 처리량이 급감한다.
+<details>
+  <summary> 동시 커넥션 수 증명 </summary>
+  <div markdown="1">
+
+WAS 1대당 초당 40건의 요청을 처리하고, 튜닝된 쿼리의 평균 실행 시간이 2ms(0.002s)이며 요청당 쿼리가 3회 실행된다고 가정<br>
+$$L = \lambda \times W = (40 \times 3) \times 0.002 = 0.24$$<br>
+실제 DB 쿼리를 수행하는 커넥션은 평균 0.24개
+  </div>
+</details>
