@@ -1,0 +1,153 @@
+# 개요
+목표: v2로 DB 아키텍처를 전환하며 현재 운영 중인 서비스에 영향이 없고, 유저의 사용성을 해치지 않도록 **무중단 마이그레이션**을 진행한다.
+
+## v1(기존)
+> 단일 EC2 인스턴스(모든 운영 컨테이너 공존) 내부 컨테이너(MySQL) + EBS 볼륨<br>
+
+### 기존 구조의 문제점
+- 단일 장애점(SPOF) 및 무중단 운영 불가
+  - 단일 호스트 내에서 WAS, MySQL, MongoDB, Redis가 단일 OS 커널을 공유한다.
+  - 특정 프로세스의 OOM Killer 트리거, 커널 패닉, 인스턴스 장애 발생 시 서비스 전체가 즉시 중단된다.
+  - 정기 배포 및 DB 패치 시 다운타임이 불가피하다.
+- 단일 EBS 디스크 I/O 경합 및 처리량 병목
+  - MySQL, MongoDB, Redis, 애플리케이션 로그가 단일 EBS(gp2/gp3) 볼륨의 IOPS와 대역폭을 공유한다.
+  - 특히 채팅 메시지 쓰기 트래픽이 몰릴 때 디스크 I/O 경합으로 인해 핵심 거래/인증 관련 MySQL 트랜잭션까지 Commit 지연 및 Lock Timeout 에러를 유발한다.
+- 비현실적인 메모리 설정에 따른 Buffer Pool 잠식
+  - 기존 buffer-pool-size=128M는 활성 데이터셋(Working Set)을 유지하기에 턱없이 부족하다.
+  - 대량의 채팅 텍스트가 MySQL에 저장될 경우 인덱스 B-Tree 분할과 함께 유저/물품 엔티티 캐시를 지속적으로 밀어내는 버퍼 풀 오염(Buffer Pool Churn)이 발생한다.
+- 커넥션 고갈 위험
+  - max-connections=30 설정은 Tomcat 스레드(기본 200) 및 향후 WAS 다중화 환경을 감당하지 못해, 피크 트래픽 발생 시 즉각적인 커넥션 획득 실패(Too many connections)를 야기한다.
+- 재해 복구(DR) 및 백업의 신뢰성 부재
+  - 스케줄러 기반의 수동 덤프 방식은 백업 실행 시 순간적인 락 경합을 유발한다.
+  - 장애 발생 시 특정 시점 복구(PITR)가 불가능하여 직전 트랜잭션 유실 위험이 크다.
+
+<br>
+
+## v2(목표)
+> RDS Multi-AZ MySQL + MongoDB Atlas
+
+### 개선 사항
+- 스토리지 및 I/O 물리 격리
+  - RDBMS(거래/유저)와 NoSQL(채팅), 캐시(세션/웹소켓)를 물리적으로 분리된 인프라로 격리하여 디스크 I/O 경합을 차단한다.
+  - MySQL 전용 gp3 볼륨(기본 3,000 IOPS, 125 MB/s)을 통해 트랜잭션 지연을 1~2ms 수준으로 안정화한다.
+- RDS Multi-AZ 동기식 복제를 통한 고가용성(HA) 확보
+  - 주 인스턴스(Primary) 장애 발생 시 관리자의 수동 개입 없이 60초 이내에 예비 인스턴스(Standby)로 DNS 기반 자동 장애 조치(Auto-Failover)가 완료되어 단일 장애점을 제거한다.
+- 버퍼 풀 Hit Ratio 극대화 및 도메인 집중
+  - 가변 길이 텍스트 기반의 고빈도 쓰기(Append-only) 작업인 채팅 데이터를 MongoDB로 이전함으로써, MySQL Buffer Pool(2.8GB)을 핵심 도메인(trade, item, user)의 인덱스 및 데이터 페이지 캐싱에 온전히 집중시켜 99% 이상의 메모리 적중률을 유지한다.
+- HikariCP와 연계된 안전 커넥션 풀 확보
+  - max_connections를 100으로 증설한다.
+  - 무중단 롤링 배포 시 구/신버전 WAS 컨테이너가 공존하는 오버랩 구간(최대 40개 커넥션)과 AWS RDS 백그라운드 헬스체크 데몬 슬롯을 안전하게 수용한다.
+- 관리형 백업 체계(PITR) 도입
+  - AWS RDS의 지속적 트랜잭션 로그 백업을 통해 원하는 특정 시점(초 단위)으로 즉시 인스턴스를 복원할 수 있는 복구 체계를 구축한다.
+- DB 시스템 운영 공수 최소화
+  - 복잡한 Replica Set 구성, 엔진 버전 마이너 패치, 스토리지 자동 확장을 클라우드 관리형 서비스에 위임하여 핵심 비즈니스 개발에 집중한다.
+
+<details>
+<summary> MongoDB Replica Set 도입 이유  </summary>
+
+### 동작 원리
+1. 데이터 복제
+   - 클라이언트의 모든 쓰기 요청은 Primary 노드에서만 처리된다.
+   - Primary는 데이터 변경 내역을 Operations Log(oplog)에 기록한다.
+   - Secondary 노드들은 oplog를 실시간으로 로컬에 비동기 replay하여 데이터 정합성을 유지한다.
+2. Heartbeat
+   - 클러스터의 모든 노드는 2초마다 서로에게 하트비트 패킷을 전송하여 생존 여부를 모니터링한다.
+3. Primary 노드 자동 선출 및 장애 복구
+   - 10초 이내에 Primary의 하트비트 응답이 없으면, Secondary 노드들이 선출 알고리즘을 가동한다.
+   - 과반수(노드가 3개면 2개 이상)의 투표를 얻은 가장 최신 oplog를 가진 Secondary가 새로운 Primary로 자동 승격된다.
+
+### 사용 이유
+- 단일 인스턴스 장애 시 관리자 개입이나 수동 복구 스크립트 없이 5초 이내에 애플리케이션 드라이버가 새 Primary를 감지하여 연결하므로 채팅 서비스 다운타임을 최소화한다.
+- 중요 데이터 저장 시 `w: "majority` 옵션을 적용하면 과반수의 Secondary 노드에 oplog 기록 완료 후 커밋 응답을 반환하므로, Primary 노드 크래시 발생 시 데이터 롤백을 방지한다.
+- Rolling Update 방식으로 Secondary 노드를 하나씩 패치/업그레이드 후 마지막에 Primary를 안전하게 전환할 수 있어 점검 중에도 서비스를 무중단으로 운영할 수 있다.
+
+</details>
+
+<details>
+
+<summary> MongoDB Atlas vs 직접 EC2 인스턴스에 replica set 구축 </summary>
+
+> 현재 팀 내에 전담할 DBA가 없고, 현재 급하게 성장 중인 서비스라 고가용성이 매우 중요하다.<br>
+  따라서 약 20$/월 비용 지출을 감수하고 관리형 서비스를 이용한다.
+
+비교 항목 | MongoDB Atlas (완전 관리형) | 직접 EC2에 Replica Set 구축 (Self-Hosted)
+-- | -- | --
+설치 및 초기 구성 | 클릭 몇 번으로 클러스터 생성 | OS 설치, MongoDB 패키지 설치, 키파일/인증 설정, rs.initiate() 수동 구성
+백업 및 복구 | 자동 백업 및 시점 복구(PITR) 기본 제공 | 스크립트 작성, S3 연동 및 복구 절차 직접 구현 필요
+패치 및 업그레이드 | 벤더가 무중단/정기 패치 및 버전 업그레이드 관리 | OS 보안 패치, MongoDB 버전 업그레이드를 직접 테스트하고 수행
+고가용성(HA) 및 장애 극복 | Primary 장애 시 자동 페일오버 및 노드 교체 | 하트비트 감시, 장애 감지 및 수동/스크립트 기반 조치 구성 필요
+비용 (인프라 대비) | 약 57.6$ | 약 35$~40$ (t4g.small 2대 + t4g.nano 1대)
+운영 리소스 (인건비) | 최소한의 관리만 필요 | DB 유지보수, 장애 대응, 모니터링을 위한 전담 엔지니어 시간 소모
+보안 및 규정 준수 | 암호화(AES-256), PrivateLink, SOC 2/HIPAA 등 기본 인증 확보 | 보안 그룹, VPC, 디스크 암호화 등을 직접 설정 및 감사(Audit) 대응
+
+</details>
+
+<br>
+
+## 마이그레이션 핵심 원칙
+- Zero-Downtime
+  - 마이그레이션 실행 중에도 사용자의 읽기/쓰기 요청을 100% 정상 수용하며 전환한다.
+- Failure Isolation
+  - 신규 인프라(RDS, Atlas) 검증 및 데이터 복제 중 오류가 발생해도 현재 서비스 중인 레거시 DB 트랜잭션에 영향을 주지 않는다.
+- Instant Rollback
+  - 전환 직후 예기치 못한 병목이나 데이터 불일치가 발생할 경우 1분 이내에 이전 인프라 상태로 복귀할 수 있는 롤백 경로를 유지한다.
+
+<br>
+
+---
+<br>
+
+# 무중단 마이그레이션 아키텍처 및 실행 계획
+RDS MySQL 이관을 먼저 성공적으로 완료한 뒤, 채팅 데이터 MongoDB 분리를 별도로 진행한다.<br>
+=> 인프라 물리 이관(동종 DB)과 이종 DB 및 비즈니스 로직 수정을 동시 진행하면 실패 원인 격리가 불가하다.
+
+## EC2 MySQL -> AWS RDS 무중단 이관
+> 애플리케이션 가동 상태를 유지한 채, MySQL의 Binary Log 기반 Replication을 활용하여 RDS로 데이터를 동기화한다.
+
+### 호스트 레벨 실시간 포트 포워딩
+> RDS가 EC2 내부의 MySQL로부터 Binlog를 읽어오려면 EC2 호스트의 사설 IP의 포트로 접근할 수 있어야 한다.<br>
+하지만 현재 구축된 환경은 내부 `backend-net` bridge로만 통신이 가능하다.<br>
+docker-compose.yml에 호스트 포트 바인딩을 추가하여 재실행하면, 컨테이너가 재생성되며 DB 접속이 끊어지며 서비스가 중단된다.
+
+MySQL 컨테이너를 재시작하지 않고 EC2 호스트 OS에서 즉시 트래픽을 컨테이너 내부 IP로 토스하도록 설정한다.
+1. 컨테이너 내부 IP 확인(EC2 호스트에서 실행)
+   ```
+   CONTAINER_IP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' mysql)
+   echo $CONTAINER_IP  # 예: 172.18.0.2
+   ```
+
+2. 호스트 3306 요청을 컨테이너로 중계
+   ```
+   sudo yum install -y socat
+   
+   # 백그라운드로 3306 프록시 실행
+   sudo nohup socat TCP-LISTEN:3306,fork,reuseaddr TCP:$CONTAINER_IP:3306 > /dev/null 2>&1 &
+   ```
+
+3. 보안 그룹 인바운드 규칙 설정
+   - EC2 보안 그룹
+     - 유형: MySQL/Aurora
+     - 프로토콜: TCP
+     - 포트 범위: 3306
+     - 소스: RDS 보안 그룹 ID
+   - RDS 보안 그룹
+     - 유형: MySQL/Aurora
+     - 프로토콜: TCP
+     - 포트 범위: 3306
+     - 소스: EC2 보안 그룹 ID
+
+### 무중단 이관
+1. 컨테이너 내부에 RDS가 접속할 복제 계정 생성
+   ```
+   # mysql root 비밀번호 확인 필요(환경변수 공유 페이지 확인)
+   docker exec -it mysql -u root -p
+   ```
+
+
+## MySQL 채팅 데이터 -> MongoDB Atlas 무중단 분리
+쓰기 | 읽기 
+-- | --
+MySQL만 | 읽기: MySQL
+MySQL + MongoDB (이중 쓰기) | 읽기: MySQL (과거 데이터 백필 병행)
+MySQL + MongoDB (이중 쓰기) | 읽기: MongoDB (검증 및 롤백 경로 확보)
+MongoDB만                  | 읽기: MongoDB (MySQL 채팅 테이블 폐기)
