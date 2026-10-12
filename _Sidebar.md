@@ -34,6 +34,7 @@ janna
 - [[v1 SLI/SLO 설계|Cloud-Dev-1st-SLI-SLO]]
 - [[v1 Docker Compose 인프라의 문제점과 한계|Cloud-Dev-v1-Limitations]]
 - [[v1 정상 트래픽 부하테스트|Cloud-Dev-v1-Load-Test]]
+- [[v1 Nginx 사용자별 요청 제한|Cloud-Dev-v1-Rate-Limit]]
 
 ### CI
 
