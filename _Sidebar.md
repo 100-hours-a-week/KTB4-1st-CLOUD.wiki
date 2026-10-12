@@ -32,6 +32,8 @@ janna
 - [[v1 Dockerfile|Cloud-Dev-v1-Dockerfile]]
 - [[v1 IaC 도입 및 구성|Cloud-Dev-1st-IaC]]
 - [[v1 SLI/SLO 설계|Cloud-Dev-1st-SLI-SLO]]
+- [[v1 Docker Compose 인프라의 문제점과 한계|Cloud-Dev-v1-Limitations]]
+- [[v1 정상 트래픽 부하테스트|Cloud-Dev-v1-Load-Test]]
 
 ### CI
 
