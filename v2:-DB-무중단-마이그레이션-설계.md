@@ -1,23 +1,23 @@
 # 개요
-목표: v2로 DB 아키텍처를 전환하며 현재 운영 중인 서비스에 영향이 없고, 유저의 사용성을 해치지 않도록 **무중단 마이그레이션**을 진행한다.
+목표: v2로 DB 아키텍처를 전환하며 현재 운영 중인 서비스에 영향을 최소화하고, 사용자 경험을 해치지 않도록 **무중단 마이그레이션**을 진행한다.
 
 ## v1(기존)
 > 단일 EC2 인스턴스(모든 운영 컨테이너 공존) 내부 컨테이너(MySQL) + EBS 볼륨<br>
 
 ### 기존 구조의 문제점
 - 단일 장애점(SPOF) 및 무중단 운영 불가
-  - 단일 호스트 내에서 WAS, MySQL, MongoDB, Redis가 단일 OS 커널을 공유한다.
-  - 특정 프로세스의 OOM Killer 트리거, 커널 패닉, 인스턴스 장애 발생 시 서비스 전체가 즉시 중단된다.
-  - 정기 배포 및 DB 패치 시 다운타임이 불가피하다.
+  - WAS, MySQL, MongoDB, Redis가 단일 OS 커널과 호스트 자원을 공유한다.
+  - OOM Killer, 커널 패닉, 인스턴스 장애 발생 시 서비스 전체가 중단될 수 있다.
+  - 정기 배포 및 DB 유지보수 시 다운타임이 불가피하다.
 - 단일 EBS 디스크 I/O 경합 및 처리량 병목
   - MySQL, MongoDB, Redis, 애플리케이션 로그가 단일 EBS(gp2/gp3) 볼륨의 IOPS와 대역폭을 공유한다.
-  - 특히 채팅 메시지 쓰기 트래픽이 몰릴 때 디스크 I/O 경합으로 인해 핵심 거래/인증 관련 MySQL 트랜잭션까지 Commit 지연 및 Lock Timeout 에러를 유발한다.
+  - 특정 데이터베이스의 쓰기 트래픽이 증가하면 디스크 I/O 경합으로 인해 핵심 거래/인증 관련 MySQL 트랜잭션까지 Commit 지연 및 Lock Timeout 에러를 유발한다.
 - 비현실적인 메모리 설정에 따른 Buffer Pool 잠식
-  - 기존 buffer-pool-size=128M는 활성 데이터셋(Working Set)을 유지하기에 턱없이 부족하다.
+  - 기존 buffer-pool-size=128M는 활성 데이터셋(Working Set)을 유지하기에 부족하다.
   - 대량의 채팅 텍스트가 MySQL에 저장될 경우 인덱스 B-Tree 분할과 함께 유저/물품 엔티티 캐시를 지속적으로 밀어내는 버퍼 풀 오염(Buffer Pool Churn)이 발생한다.
 - 커넥션 고갈 위험
-  - max-connections=30 설정은 Tomcat 스레드(기본 200) 및 향후 WAS 다중화 환경을 감당하지 못해, 피크 트래픽 발생 시 즉각적인 커넥션 획득 실패(Too many connections)를 야기한다.
-- 재해 복구(DR) 및 백업의 신뢰성 부재
+  - max-connections=30 설정은 향후 WAS 다중화 환경을 감당하지 못해, 피크 트래픽 발생 시 커넥션 획득 실패 및 요청 지연을 야기한다.
+- 재해 복구 및 백업의 신뢰성 부재
   - 스케줄러 기반의 수동 덤프 방식은 백업 실행 시 순간적인 락 경합을 유발한다.
   - 장애 발생 시 특정 시점 복구(PITR)가 불가능하여 직전 트랜잭션 유실 위험이 크다.
 
@@ -41,6 +41,7 @@
   - AWS RDS의 지속적 트랜잭션 로그 백업을 통해 원하는 특정 시점(초 단위)으로 즉시 인스턴스를 복원할 수 있는 복구 체계를 구축한다.
 - DB 시스템 운영 공수 최소화
   - 복잡한 Replica Set 구성, 엔진 버전 마이너 패치, 스토리지 자동 확장을 클라우드 관리형 서비스에 위임하여 핵심 비즈니스 개발에 집중한다.
+  - 인프라 운영 부담을 줄이되, 모니터링/복구/보안 설정은 별도로 검증한다.
 
 <details>
 <summary> MongoDB Replica Set 도입 이유  </summary>
@@ -88,9 +89,11 @@
 - Zero-Downtime
   - 마이그레이션 실행 중에도 사용자의 읽기/쓰기 요청을 100% 정상 수용하며 전환한다.
 - Failure Isolation
-  - 신규 인프라(RDS, Atlas) 검증 및 데이터 복제 중 오류가 발생해도 현재 서비스 중인 레거시 DB 트랜잭션에 영향을 주지 않는다.
+  - 신규 인프라 검증과 데이터 복제 중 문제가 발생해도 기존 MySQL을 운영 원본으로 유지한다.
+  - 전환 승인 전까지 애플리케이션의 쓰기 대상은 기존 MySQL로 유지한다.
 - Instant Rollback
-  - 전환 직후 예기치 못한 병목이나 데이터 불일치가 발생할 경우 1분 이내에 이전 인프라 상태로 복귀할 수 있는 롤백 경로를 유지한다.
+  - 전환 직후 예기치 못한 병목이나 데이터 불일치가 발생할 경우, 1분 이내에 이전 인프라 상태로 복귀할 수 있는 롤백 경로를 유지한다.
+  - RDS에 쓰기가 발생한 이후에는 DB URL만 원복하면 신규 데이터가 유실될 수 있으므로, 롤백 가능 조건을 명확히 정의한다.
 
 <br>
 
@@ -107,15 +110,16 @@ RDS MySQL 이관을 먼저 성공적으로 완료한 뒤, 채팅 데이터 Mongo
 ### 인프라 사전 준비
 1. EC2 VPC ID 확인
 2. DB 서브넷 그룹 생성(EC2와 동일한 VPC)
-3. 보안 그룹 상호 참조 설정
+3. 보안 그룹 상호 참조 인바운드 설정
    - EC2 보안 그룹
      - 프로토콜: TCP
      - 포트 범위: 3306
-     - 소스: RDS 보안 그룹 ID
+     - 소스: RDS 보안 그룹
    - RDS 보안 그룹
      - 프로토콜: TCP
      - 포트 범위: 3306
-     - 소스: EC2 보안 그룹 ID
+     - 소스: EC2 보안 그룹
+   - 네트워크 ACL 및 라우팅 테이블이 연결을 차단하지 않는지 확인한다.
 
 ### 호스트 레벨 실시간 포트 포워딩
 > RDS가 EC2 내부의 MySQL로부터 Binlog를 읽어오려면 EC2 호스트의 사설 IP의 포트로 접근할 수 있어야 한다.<br>
@@ -131,15 +135,43 @@ MySQL 컨테이너를 재시작하지 않고 EC2 호스트 OS에서 즉시 트�
 2. 호스트 3306 요청을 컨테이너로 중계
    ```
    sudo yum install -y socat
+
+   # EC2의 사설 IP를 확인하여 변수 생성
+   EC2_PRIVATE_IP="<EC2_PRIVATE_IP>"
    
    # 백그라운드로 3306 프록시 실행
-   sudo nohup socat TCP-LISTEN:3306,fork,reuseaddr TCP:$CONTAINER_IP:3306 > /dev/null 2>&1 &
+   sudo nohup socat TCP-LISTEN:3306,bind="${EC2_PRIVATE_IP}",fork,reuseaddr \
+   TCP:"${CONTAINER_IP}":3306 \
+   > /var/log/socat-mysql-proxy.log 2>&1 &
    ```
 3. 적용된 설정 확인
-   ```
-   sudo netstat -tlpn | grep 3306
-   # 출력: socat이 :::3306 또는 0.0.0.0:3306 LISTEN
-   ```
+   - ```
+     sudo ss -tlpn | grep 3306
+     # 출력: LISTEN ... <EC2_PRIVATE_IP>:3306 ...
+     ```
+   - `docker exec mysql mysqladmin ping -u root -p`
+   - `sudo tail -n 100 /var/log/socat-mysql-proxy.log`
+
+### 원본 MySQL Binlog 설정 확인
+```
+SELECT VERSION();
+
+SHOW VARIABLES WHERE Variable_name IN (
+  'server_id',
+  'log_bin',
+  'binlog_format',
+  'binlog_row_image',
+  'binlog_expire_logs_seconds',
+  'gtid_mode'
+);
+
+SHOW BINARY LOG STATUS;
+```
+- log_bin이 ON이어야 한다.
+- server_id가 0이 아닌 고유값인가?
+- binlog_format은 ROW를 권장한다.
+- Binlog 보존 기간이 덤프, 복원, 복제 지연을 감당할 만큼 충분한가?
+- 원본과 RDS의 버전 및 설정 호환성을 확인한다.
 
 ### 무중단 이관
 1. 컨테이너 내부에 RDS가 접속할 복제 계정 생성
@@ -148,21 +180,36 @@ MySQL 컨테이너를 재시작하지 않고 EC2 호스트 OS에서 즉시 트�
      docker exec -it mysql -u root -p
      ```
    - ```SQL
-     CREATE USER 'repl_user'@'172.31.%.%' IDENTIFIED BY '패스워드';
+     CREATE USER 'repl_user'@'172.31.%.%' IDENTIFIED BY '<패스워드>';
+
      GRANT REPLICATION REPLICA, REPLICATION CLIENT ON *.* TO 'repl_user'@'172.31.%.%';
+
+     SHOW GRANTS FOR 'repl_user'@'172.31.%.%';
+
      FLUSH PRIVILEGES;
      EXIT;
      ```
 2. 데이터 덤프
-   - ```
-     docker exec ysql mysqldump -u root -p${MYSQL_ROOT_PASSWORD} \
+   - 스크립트 활용
+     ```
+     set -euo pipefail
+
+     DUMP_FILE="$HOME/mysql-migration-dump.sql"
+
+     # 입력 프롬프트에 MySQL root 비밀번호 입력
+     docker exec mysql mysqldump -u root -p \
      --databases ${MYSQL_DATABASE} \
-     --single-transaction \
-     --source-data=2 \
+     --single-transaction \  # 일관된 스냅샷 생성(덤프 도중 DDL 변경을 수행하지 않는다.)
+     --source-data=2 \  # 덤프 시점의 Binlog 파일명과 위치를 주석 형태로 기록
      --quick \
      --routines \
      --triggers \
-     --set-gtid-purged=OFF > dump.sql
+     --events \
+     --set-gtid-purged=OFF > "$DUMP_FILE"
+
+     test -s "$DUMP_FILE"
+     echo "Dump created: $DUMP_FILE"
+     ls -lh "$DUMP_FILE"
      ```
    - 덤프 파일 상단에서 동기화 시작 지점 확인(파일명, 포지션 숫자 기록해두기)
      ```
