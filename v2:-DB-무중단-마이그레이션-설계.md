@@ -200,9 +200,34 @@ MySQL 컨테이너를 재시작하지 않고 EC2 호스트 OS에서 즉시 트�
      # Replica_SQL_Running: Yes
      # Seconds_Behind_Master: 0 (실시간 동기화 완료 상태)
      ```
-5. 트래픽 전환(무중단 롤링 배포)
-> RDS와 MySQL 데이터가 실시간으로 일치하는 것을 확인 후 수행한다.
+5. 트래픽 전환
+   > RDS와 MySQL 데이터가 실시간으로 일치하는 것을 확인 후 수행한다.<br>
+   현재 단일 EC2 인스턴스 기준으로, v2의 배포 방식이 바뀌면 수정될 수 있다.
 
+   - docker-compose.yml의 Spring Boot 환경변수 수정
+     ```YAML
+     springboot:
+       environment:
+         - DB_URL=jdbc:mysql://<RDS_ENDPOINT>:3306/${MYSQL_DATABASE}?useSSL=false&allowPublicKeyRetrieval=true
+     ```
+   - Spring Boot 컨테이너 재시작
+     > dump.sql을 통해 RDS에 복원된 flyway_schema_history를 확인하고 변경사항이 없음을 감지하므로 안전하게 통과된다.
+6. 복제 분리 및 단독 인스턴스 승격
+   > 모든 WAS 트래픽이 RDS로 전환되고 EC2 MySQL의 활성 커넥션이 0개가 된 것을 확인한 후 복제 종료
+   ```SQL
+   # RDS에서 실행
+   CALL mysql.rds_stop_replication;
+   CALL mysql.rds_reset_external_source;
+   ```
+
+### 장애 발생 시 롤백
+RDS로 전환 직후 HikariCP 커넥션 이슈나 성능 병목이 관찰될 경우
+- `CALL mysql.rds_reset_external_source;` 실행 전까지는 EC2 MySQL의 원본 데이터가 보존되어 있다.
+- Spring Boot의 DB_URL을 기존 `jdbc:mysql://mysql:3306/...`로 복구하고 Spring Boot 컨테이너를 재시작하여 복귀한다.
+
+<br>
+
+---
 <br>
 
 ## MySQL 채팅 데이터 -> MongoDB Atlas 무중단 분리
