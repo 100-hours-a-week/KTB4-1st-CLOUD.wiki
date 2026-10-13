@@ -104,6 +104,19 @@ RDS MySQL 이관을 먼저 성공적으로 완료한 뒤, 채팅 데이터 Mongo
 ## EC2 MySQL -> AWS RDS 무중단 이관
 > 애플리케이션 가동 상태를 유지한 채, MySQL의 Binary Log 기반 Replication을 활용하여 RDS로 데이터를 동기화한다.
 
+### 인프라 사전 준비
+1. EC2 VPC ID 확인
+2. DB 서브넷 그룹 생성(EC2와 동일한 VPC)
+3. 보안 그룹 상호 참조 설정
+   - EC2 보안 그룹
+     - 프로토콜: TCP
+     - 포트 범위: 3306
+     - 소스: RDS 보안 그룹 ID
+   - RDS 보안 그룹
+     - 프로토콜: TCP
+     - 포트 범위: 3306
+     - 소스: EC2 보안 그룹 ID
+
 ### 호스트 레벨 실시간 포트 포워딩
 > RDS가 EC2 내부의 MySQL로부터 Binlog를 읽어오려면 EC2 호스트의 사설 IP의 포트로 접근할 수 있어야 한다.<br>
 하지만 현재 구축된 환경은 내부 `backend-net` bridge로만 통신이 가능하다.<br>
@@ -115,7 +128,6 @@ MySQL 컨테이너를 재시작하지 않고 EC2 호스트 OS에서 즉시 트�
    CONTAINER_IP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' mysql)
    echo $CONTAINER_IP  # 예: 172.18.0.2
    ```
-
 2. 호스트 3306 요청을 컨테이너로 중계
    ```
    sudo yum install -y socat
@@ -123,26 +135,75 @@ MySQL 컨테이너를 재시작하지 않고 EC2 호스트 OS에서 즉시 트�
    # 백그라운드로 3306 프록시 실행
    sudo nohup socat TCP-LISTEN:3306,fork,reuseaddr TCP:$CONTAINER_IP:3306 > /dev/null 2>&1 &
    ```
-
-3. 보안 그룹 인바운드 규칙 설정
-   - EC2 보안 그룹
-     - 유형: MySQL/Aurora
-     - 프로토콜: TCP
-     - 포트 범위: 3306
-     - 소스: RDS 보안 그룹 ID
-   - RDS 보안 그룹
-     - 유형: MySQL/Aurora
-     - 프로토콜: TCP
-     - 포트 범위: 3306
-     - 소스: EC2 보안 그룹 ID
+3. 적용된 설정 확인
+   ```
+   sudo netstat -tlpn | grep 3306
+   # 출력: socat이 :::3306 또는 0.0.0.0:3306 LISTEN
+   ```
 
 ### 무중단 이관
 1. 컨테이너 내부에 RDS가 접속할 복제 계정 생성
+   - ```
+     # mysql root 비밀번호 확인 필요(환경변수 공유 페이지 확인)
+     docker exec -it mysql -u root -p
+     ```
+   - ```SQL
+     CREATE USER 'repl_user'@'172.31.%.%' IDENTIFIED BY '패스워드';
+     GRANT REPLICATION REPLICA, REPLICATION CLIENT ON *.* TO 'repl_user'@'172.31.%.%';
+     FLUSH PRIVILEGES;
+     EXIT;
+     ```
+2. 데이터 덤프
+   - ```
+     docker exec ysql mysqldump -u root -p${MYSQL_ROOT_PASSWORD} \
+     --databases ${MYSQL_DATABASE} \
+     --single-transaction \
+     --source-data=2 \
+     --quick \
+     --routines \
+     --triggers \
+     --set-gtid-purged=OFF > dump.sql
+     ```
+   - 덤프 파일 상단에서 동기화 시작 지점 확인(파일명, 포지션 숫자 기록해두기)
+     ```
+     head -n 30 dump.sql | grep "CHANGE REPLICATION TO"
+     # 출력 예시: CHANGE REPLICATION SOURCE TO SOURCE_LOG_FILE='binlog.000005', SOURCE_LOG_POS=154;
+     ```
+3. RDS MySQL에 덤프 데이터 밀어넣기
    ```
-   # mysql root 비밀번호 확인 필요(환경변수 공유 페이지 확인)
-   docker exec -it mysql -u root -p
+   mysql -h <RDS_ENDPOINT> -P 3306 -u <RSD_MASTER_USER> -p < dump.sql
    ```
+4. RDS를 Replica로 연결 및 복제 시작
+   - RDS 인스턴스에 접속
+     ```
+     mysql -h <RDS_ENDPOINT> -P 3306 -u <RDS_MASTER_USER> -p
+     ```
+   - AWS 제공 저장 프로시저 호출
+     ```SQL
+     CALL mysql.rds_set_external_source (
+       '<EC2_PRIVATE_IP>'
+       3306,
+       'repl_user',
+       '패스워드',
+       'binlog.xxxx',  -- 기록해둔 파일명
+       197,            -- 기록해둔 포지션
+       0               -- SSL 암호화 플래그(0: 평문, 1: SSL)
+     );
+   - 복제 시작
+     ```SQL
+     CALL mysql.rds_start_replication;
+     ```
+   - 복제 상태 모니터링
+     ```SQL
+     SHOW REPLICA STATUS\G;
+     # Replica_IO_Running: Yes
+     # Replica_SQL_Running: Yes
+     # Seconds_Behind_Master: 0 (실시간 동기화 완료 상태)
+     ```
+5. 트래픽 전환(무중단 롤링 배포)
+> RDS와 MySQL 데이터가 실시간으로 일치하는 것을 확인 후 수행한다.
 
+<br>
 
 ## MySQL 채팅 데이터 -> MongoDB Atlas 무중단 분리
 쓰기 | 읽기 
