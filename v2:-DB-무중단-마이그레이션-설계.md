@@ -213,17 +213,28 @@ SHOW BINARY LOG STATUS;
      ```
    - 덤프 파일 상단에서 동기화 시작 지점 확인(파일명, 포지션 숫자 기록해두기)
      ```
-     head -n 30 dump.sql | grep "CHANGE REPLICATION TO"
+     grep -m 1 -E 'CHANGE REPLICATION SOURCE TO' \
+     "$HOME/mysql-migration-dump.sql"
      # 출력 예시: CHANGE REPLICATION SOURCE TO SOURCE_LOG_FILE='binlog.000005', SOURCE_LOG_POS=154;
      ```
 3. RDS MySQL에 덤프 데이터 밀어넣기
    ```
-   mysql -h <RDS_ENDPOINT> -P 3306 -u <RSD_MASTER_USER> -p < dump.sql
+   mysql -h <RDS_ENDPOINT> -P 3306 -u <RSD_MASTER_USER> -p < "$HOME/mysql-migration-dump.sql"
+   ```
+   ```SQL
+   # 초기 데이터(덤프) 복원 후 RDS에 접속해서 핵심 테이블 데이터 건수와 주요 데이터가 원본과 일치하는지 확인
+   SHOW DATABASES;
+   USE <MYSQL_DATABASE>;
+   SHOW TABLES;
    ```
 4. RDS를 Replica로 연결 및 복제 시작
    - RDS 인스턴스에 접속
      ```
      mysql -h <RDS_ENDPOINT> -P 3306 -u <RDS_MASTER_USER> -p
+     ```
+     ```SQL
+     # autocommit 활성화 확인
+     SELECT @@autocommit;
      ```
    - AWS 제공 저장 프로시저 호출
      ```SQL
@@ -231,10 +242,10 @@ SHOW BINARY LOG STATUS;
        '<EC2_PRIVATE_IP>'
        3306,
        'repl_user',
-       '패스워드',
-       'binlog.xxxx',  -- 기록해둔 파일명
-       197,            -- 기록해둔 포지션
-       0               -- SSL 암호화 플래그(0: 평문, 1: SSL)
+       '<패스워드>',
+       '<binlog.xxxx>',  -- 기록해둔 파일명
+       <197>,            -- 기록해둔 포지션
+       1               -- SSL 암호화 플래그(0: 평문, 1: TLS)
      );
    - 복제 시작
      ```SQL
@@ -245,7 +256,9 @@ SHOW BINARY LOG STATUS;
      SHOW REPLICA STATUS\G;
      # Replica_IO_Running: Yes
      # Replica_SQL_Running: Yes
-     # Seconds_Behind_Master: 0 (실시간 동기화 완료 상태)
+     # Last_IO_Error: 비어있음
+     # Last_SQL_Error: 비어있음
+     # Seconds_Behind_Source: 0 (지연 상태)
      ```
 5. 트래픽 전환
    > RDS와 MySQL 데이터가 실시간으로 일치하는 것을 확인 후 수행한다.<br>
