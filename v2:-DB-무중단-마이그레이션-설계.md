@@ -104,6 +104,22 @@
 RDS MySQL 이관을 먼저 성공적으로 완료한 뒤, 채팅 데이터 MongoDB 분리를 별도로 진행한다.<br>
 => 인프라 물리 이관(동종 DB)과 이종 DB 및 비즈니스 로직 수정을 동시 진행하면 실패 원인 격리가 불가하다.
 
+## DB 전환을 위한 설정
+<details>
+<summary> ProxySQL이란? </summary>
+
+애플리케이션과 DB 서버 사이에서 요청을 중계하고 관리한다.
+- 애플리케이션이 보내는 SQL 쿼리를 분석하여 쓰기 작업은 Primary DB로, 읽기 작업은 Secondary DB로 자동 분류하여 전달한다.
+- 읽기 전용 쿼리를 여러 Secondary DB에 분산 처리하여 DB 전체 부하를 줄인다.
+- 애플리케이션과 DB 간의 커넥션을 효율적으로 관리하여 네트워크 리소스를 최적화하고 DB 서버의 연결 과부하를 방지한다.
+- Primary 또는 Secondary 서버에 장애가 발생하면, 이를 감지하여 비정상 노드를 트래픽 대상에서 자동 제외한다.
+- 자주 조회되는 쿼리 결과를 메모리에 캐시하거나, 성능 향상을 위해 특정 쿼리를 동적으로 수정할 수 있다.
+
+현재 v2 설계에서는 읽기 분산을 하지 않는다.
+ProxySQL의 기능을 대부분 사용하지 않고, DB 연결 경로를 바꾸는 용도로만 활용하는 것은 리소스 비용에 비하면 적절치 못하다.
+</details>
+
+
 ## EC2 MySQL -> AWS RDS 무중단 이관
 > 애플리케이션 가동 상태를 유지한 채, MySQL의 Binary Log 기반 Replication을 활용하여 RDS로 데이터를 동기화한다.
 
@@ -120,6 +136,7 @@ RDS MySQL 이관을 먼저 성공적으로 완료한 뒤, 채팅 데이터 Mongo
      - 포트 범위: 3306
      - 소스: EC2 보안 그룹
    - 네트워크 ACL 및 라우팅 테이블이 연결을 차단하지 않는지 확인한다.
+4. RDS는 Multi-AZ 배포와 자동 백업을 활성화한다.
 
 ### 호스트 레벨 실시간 포트 포워딩
 > RDS가 EC2 내부의 MySQL로부터 Binlog를 읽어오려면 EC2 호스트의 사설 IP의 포트로 접근할 수 있어야 한다.<br>
@@ -174,20 +191,35 @@ SHOW BINARY LOG STATUS;
 - 원본과 RDS의 버전 및 설정 호환성을 확인한다.
 
 ### 무중단 이관
-1. 컨테이너 내부에 RDS가 접속할 복제 계정 생성
+1. 상호 접속할 복제 계정 생성
    - ```
      # mysql root 비밀번호 확인 필요(환경변수 공유 페이지 확인)
-     docker exec -it mysql -u root -p
+     docker exec -it mysql mysql -u root -p
      ```
    - ```SQL
+     # EC2 mysql 컨테이너 내부
      CREATE USER 'repl_user'@'172.31.%.%' IDENTIFIED BY '<패스워드>';
 
      GRANT REPLICATION REPLICA, REPLICATION CLIENT ON *.* TO 'repl_user'@'172.31.%.%';
 
      SHOW GRANTS FOR 'repl_user'@'172.31.%.%';
+     ```
+   - RDS 인스턴스에 접속
+     ```
+     mysql -h <RDS_ENDPOINT> -P 3306 -u <RDS_MASTER_USER> -p
+     ```
+   - ```SQL
+     # RDS 내부
+     # RDS Binlog 보존 기간 설정
+     CALL mysql.rds_set_configuration('binlog retention hours', 24);
+     CALL mysql.rds_show_configuration;
+     
+     # 역방향 복제(롤백 대비)용 계정 생성
+     CREATE USER 'reverse_repl'@'172.31.%.%' IDENTIFIED BY '<패스워드>';
 
-     FLUSH PRIVILEGES;
-     EXIT;
+     GRANT REPLICATION REPLICA, REPLICATION CLIENT ON *.* TO 'reverse_repl'@'172.31.%.%';
+
+     SHOW GRANTS FOR 'reverse_repl'@'172.31.%.%';
      ```
 2. 데이터 덤프
    - 스크립트 활용
@@ -222,7 +254,7 @@ SHOW BINARY LOG STATUS;
    mysql -h <RDS_ENDPOINT> -P 3306 -u <RSD_MASTER_USER> -p < "$HOME/mysql-migration-dump.sql"
    ```
    ```SQL
-   # 초기 데이터(덤프) 복원 후 RDS에 접속해서 핵심 테이블 데이터 건수와 주요 데이터가 원본과 일치하는지 확인
+   # 초기 데이터(덤프) 복원 후 RDS에 접속해서 핵심 테이블 데이터 건수와 주요 데이터, 인덱스, 제약 조건 등이 원본과 일치하는지 확인
    SHOW DATABASES;
    USE <MYSQL_DATABASE>;
    SHOW TABLES;
@@ -253,7 +285,7 @@ SHOW BINARY LOG STATUS;
      ```
    - 복제 상태 모니터링
      ```SQL
-     SHOW REPLICA STATUS\G;
+     SHOW REPLICA STATUS;
      # Replica_IO_Running: Yes
      # Replica_SQL_Running: Yes
      # Last_IO_Error: 비어있음
@@ -261,8 +293,20 @@ SHOW BINARY LOG STATUS;
      # Seconds_Behind_Source: 0 (지연 상태)
      ```
 5. 트래픽 전환
-   > RDS와 MySQL 데이터가 실시간으로 일치하는 것을 확인 후 수행한다.<br>
-   현재 단일 EC2 인스턴스 기준으로, v2의 배포 방식이 바뀌면 수정될 수 있다.
+   > RDS와 MySQL 데이터가 실시간으로 일치하는 것을 확인 후 수행한다.
+
+   전환 전 체크리스트
+   - RDS의 복제 I/O 및 SQL 스레드가 정상 동작한다.
+   - 복제 오류가 없다.
+   - 핵심 테이블 데이터 및 작업 결과가 검증 기준을 만족한다.
+   - RDS 커넥션, CPU, 메모리 및 스토리지 지표가 정상이다.
+   - RDS에 연결하는 WAS의 환경변수와 보안 그룹이 준비되어 있다.
+   - 전환 실패 시 대응 담당자와 중단 기준이 정해져 있다.
+   - 쓰기 요청을 통제하는 게이트가 모든 WAS 인스턴스 및 배치 작업에 적용되어 있다.
+   - 전환 중 새 쓰기를 대기시키는 동안 읽기 요청은 가능한 한 계속 제공할 수 있다.
+   - 쓰기 게이트의 제한 시간과 실패 시 처리 정책이 정해져 있다.
+
+   > 현재 단일 EC2 인스턴스 기준으로, v2의 배포 방식이 바뀌면 수정될 수 있다.
 
    - docker-compose.yml의 Spring Boot 환경변수 수정
      ```YAML
