@@ -101,14 +101,14 @@
 <br>
 
 # 무중단 마이그레이션 아키텍처 및 실행 계획
-RDS MySQL 이관을 먼저 성공적으로 완료한 뒤, 채팅 데이터 MongoDB 분리를 별도로 진행한다.<br>
-=> 인프라 물리 이관(동종 DB)과 이종 DB 및 비즈니스 로직 수정을 동시 진행하면 실패 원인 격리가 불가하다.
+- RDS MySQL 이관을 먼저 성공적으로 완료한 뒤, 채팅 데이터 MongoDB 분리를 별도로 진행한다.
+  - 인프라 물리 이관(동종 DB)과 이종 DB 및 비즈니스 로직 수정을 동시 진행하면 실패 원인 격리가 불가하다.
 
 ## DB 전환을 위한 설정
 <details>
-<summary> ProxySQL이란? </summary>
+<summary> ProxySQL은 사용하지 않는다. </summary>
 
-애플리케이션과 DB 서버 사이에서 요청을 중계하고 관리한다.
+ProxySQL: 애플리케이션과 DB 서버 사이에서 요청을 중계하고 관리한다.
 - 애플리케이션이 보내는 SQL 쿼리를 분석하여 쓰기 작업은 Primary DB로, 읽기 작업은 Secondary DB로 자동 분류하여 전달한다.
 - 읽기 전용 쿼리를 여러 Secondary DB에 분산 처리하여 DB 전체 부하를 줄인다.
 - 애플리케이션과 DB 간의 커넥션을 효율적으로 관리하여 네트워크 리소스를 최적화하고 DB 서버의 연결 과부하를 방지한다.
@@ -118,6 +118,40 @@ RDS MySQL 이관을 먼저 성공적으로 완료한 뒤, 채팅 데이터 Mongo
 현재 v2 설계에서는 읽기 분산을 하지 않는다.
 ProxySQL의 기능을 대부분 사용하지 않고, DB 연결 경로를 바꾸는 용도로만 활용하는 것은 리소스 비용에 비하면 적절치 못하다.
 </details>
+
+<details>
+<summary> `AbstractRoutingDataSource`를 활용한다. </summary>
+
+- Spring Boot 내부 메모리에서 커넥션 타깃을 동적으로 스위칭하므로 WAS 재시작이 필요 없다.
+- 자원을 추가로 소모하지 않는다.
+- 관리자 API 호출 1회로 2초 이내 롤백이 가능하다.
+
+**LazyConnectionDataSourceProxy**
+- `JpaTransactionManager`는 `@Transactional`에 진입하는 즉시 커넥션을 획득하려는 특성이 있다.
+- `LazyConnectionDataSourceProxy`로 라우팅 데이터소스를 감싸야 실제 SQL 쿼리가 실행되는 시점에 커넥션을 가져온다.
+- 전환 플래그가 변경되었을 때 지연 없이 새 DB로 연결된다.
+
+</details>
+
+### Transaction Drain & Write Barrier
+<details>
+<summary> 정합성 문제가 발생하는 예시 </summary>
+
+1. Transaction A가 EC2 MySQL에서 결제/게시글 작성 시작.
+2. 그 순간 라우팅 스위치가 켜져 타깃이 RDS로 전환
+3. 2ms 뒤 들어온 Transaction B가 RDS 조회.
+4. Transaction A의 데이터가 아직 RDS로 Binlog 복제(수십 ms 소요)되지 않아 Transaction B는 데이터가 없다고 판단(정합성 파괴).
+
+</details>
+
+`ReentrantReadWriteLock`
+1. WriteLock 요청
+2. 신규 요청들은 ThreadPool에서 대기(Hold)
+3. 실행 중이던 트랜잭션들이 완전히 커밋될 때까지 대기(Drain: 약 20~50ms)
+4. EC2 트랜잭션 0개, RDS 복제 지연 0 확인 (약 50ms)
+5. DataSource 타깃을 RDS로 교체
+6. WriteLock 해제
+
 
 
 ## EC2 MySQL -> AWS RDS 무중단 이관
