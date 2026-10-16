@@ -126,12 +126,6 @@ ProxySQL: 애플리케이션과 DB 서버 사이에서 요청을 중계하고 �
 - Spring Boot 내부 메모리에서 커넥션 타깃을 동적으로 스위칭하므로 WAS 재시작이 필요 없다.
 - 자원을 추가로 소모하지 않는다.
 - 관리자 API 호출 1회로 2초 이내 롤백이 가능하다.
-
-**LazyConnectionDataSourceProxy**
-- `JpaTransactionManager`는 `@Transactional`에 진입하는 즉시 커넥션을 획득하려는 특성이 있다.
-- `LazyConnectionDataSourceProxy`로 라우팅 데이터소스를 감싸야 실제 SQL 쿼리가 실행되는 시점에 커넥션을 가져온다.
-- 전환 플래그가 변경되었을 때 지연 없이 새 DB로 연결된다.
-
 </details>
 
 ### Transaction Drain & Write Barrier
@@ -145,7 +139,7 @@ ProxySQL: 애플리케이션과 DB 서버 사이에서 요청을 중계하고 �
 
 </details>
 
-`ReentrantReadWriteLock`
+**`ReentrantReadWriteLock`**
 1. WriteLock 요청
 2. 신규 요청들은 ThreadPool에서 대기(Hold)
 3. 실행 중이던 트랜잭션들이 완전히 커밋될 때까지 대기(Drain: 약 20~50ms)
@@ -153,7 +147,13 @@ ProxySQL: 애플리케이션과 DB 서버 사이에서 요청을 중계하고 �
 5. DataSource 타깃을 RDS로 교체
 6. WriteLock 해제
 
+**`LazyConnectionDataSourceProxy`**
+- `JpaTransactionManager`는 `@Transactional`에 진입하는 즉시 커넥션을 획득하려는 특성이 있다.
+- `LazyConnectionDataSourceProxy`를 결합하여 라우팅 데이터소스를 감싸야 실제 SQL 쿼리가 실행되는 시점에 커넥션을 가져오도록 보장한다.
 
+**Flyway 스키마 정합성 보장**
+- 덤프 및 복원 시 `flyway_schema_history` 테이블이 RDS로 그대로 복제된다.
+- 다중 DataSource 환경에서는 Spring Boot 기본 자동 구성이 비활성화되므로, ec2DataSource와 rdsDataSource 중 현재 활성 DataSource를 바라보는 별도의 Flyway 빈 구성을 유지하여 부팅 시 버전 충돌 없이 기동되도록 한다.
 
 ## EC2 MySQL -> AWS RDS 무중단 이관
 > 애플리케이션 가동 상태를 유지한 채, MySQL의 Binary Log 기반 Replication을 활용하여 RDS로 데이터를 동기화한다.
@@ -331,26 +331,115 @@ SHOW BINARY LOG STATUS;
    > RDS와 MySQL 데이터가 실시간으로 일치하는 것을 확인 후 수행한다.
 
    전환 전 체크리스트
+   - WAS(Spring Boot)에 `AbstractRoutingDataSource` 및 `MigrationBarrierManager`가 배포되어 정상 작동 중이다.
    - RDS의 복제 I/O 및 SQL 스레드가 정상 동작한다.
    - 복제 오류가 없다.
    - 핵심 테이블 데이터 및 작업 결과가 검증 기준을 만족한다.
    - RDS 커넥션, CPU, 메모리 및 스토리지 지표가 정상이다.
    - RDS에 연결하는 WAS의 환경변수와 보안 그룹이 준비되어 있다.
    - 전환 실패 시 대응 담당자와 중단 기준이 정해져 있다.
-   - 쓰기 요청을 통제하는 게이트가 모든 WAS 인스턴스 및 배치 작업에 적용되어 있다.
    - 전환 중 새 쓰기를 대기시키는 동안 읽기 요청은 가능한 한 계속 제공할 수 있다.
    - 쓰기 게이트의 제한 시간과 실패 시 처리 정책이 정해져 있다.
 
-   > 현재 단일 EC2 인스턴스 기준으로, v2의 배포 방식이 바뀌면 수정될 수 있다.
+   <br>
 
-   - docker-compose.yml의 Spring Boot 환경변수 수정
-     ```YAML
-     springboot:
-       environment:
-         - DB_URL=jdbc:mysql://<RDS_ENDPOINT>:3306/${MYSQL_DATABASE}?useSSL=false&allowPublicKeyRetrieval=true
-     ```
-   - Spring Boot 컨테이너 재시작
-     > dump.sql을 통해 RDS에 복원된 flyway_schema_history를 확인하고 변경사항이 없음을 감지하므로 안전하게 통과된다.
+   <details>
+   <summary> Cutover 자동화 스크립트 </summary>
+
+   ```
+   #!/usr/bin/env bash
+   set -euo pipefail
+   
+   # ==========================================
+   # 환경 변수 정의
+   # ==========================================
+   RDS_HOST="<RDS_ENDPOINT>"
+   RDS_USER="<RDS_ADMIN_USER>"
+   RDS_PASS="<RDS_ADMIN_PASSWORD>"
+   
+   EC2_CONTAINER="mysql"
+   EC2_PASS="${MYSQL_ROOT_PASSWORD}"
+   REVERSE_USER="reverse_repl"
+   REVERSE_PASS="ReverseSecurePass123!"
+   
+   WAS_ADMIN_URL="http://localhost:8080/internal/admin/migration"
+   
+   echo "=========================================="
+   echo " [Step 1] 사전 복제 지연(Replication Lag) 검증"
+   echo "=========================================="
+   LAG=$(mysql -h "$RDS_HOST" -u "$RDS_USER" -p"$RDS_PASS" -Nse \
+     "SELECT COALESCE(Seconds_Behind_Master, 999) FROM performance_schema.replication_connection_status rcs JOIN performance_schema.replication_applier_status_by_worker ras ON 1=1 LIMIT 1;" 2>/dev/null || \
+     mysql -h "$RDS_HOST" -u "$RDS_USER" -p"$RDS_PASS" -e "SHOW REPLICA STATUS\G" | grep "Seconds_Behind_Source" | awk '{print $2}')
+   
+   if [ "$LAG" != "0" ]; then
+     echo "❌ [ERROR] RDS 복제 지연이 0이 아닙니다! (현재 지연: ${LAG}초)"
+     echo "동기화가 완료될 때까지 전환을 중단합니다."
+     exit 1
+   fi
+   echo "✅ 복제 지연 0초 확인 완료."
+   
+   # 인간 검증 게이트: 최종 확인 프롬프트
+   read -p "정말 RDS로 트래픽을 전환하시겠습니까? (yes 입력): " CONFIRM
+   if [ "$CONFIRM" != "yes" ]; then
+     echo "전환이 취소되었습니다."
+     exit 0
+   fi
+   
+   echo "=========================================="
+   echo " [Step 2] WAS 쓰기 배리어 발동 및 RDS 타깃 스위치"
+   echo "=========================================="
+   HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" -X POST "${WAS_ADMIN_URL}/switch?target=RDS")
+   if [ "$HTTP_STATUS" != "200" ]; then
+     echo "❌ [ERROR] WAS 라우팅 타깃 교체 실패 (HTTP $HTTP_STATUS)"
+     exit 1
+   fi
+   echo "✅ WAS DB 타깃 교체 완료 (RDS 전환)"
+   
+   echo "=========================================="
+   echo " [Step 3] EC2 MySQL 쓰기 차단 (Double-Safety)"
+   echo "=========================================="
+   docker exec "$EC2_CONTAINER" mysql -u root -p"$EC2_PASS" -e "SET GLOBAL read_only = ON;"
+   echo "✅ EC2 MySQL read_only 활성화 완료"
+   
+   echo "=========================================="
+   echo " [Step 4] RDS 정방향 복제 해제 및 Binlog 좌표 추출"
+   echo "=========================================="
+   mysql -h "$RDS_HOST" -u "$RDS_USER" -p"$RDS_PASS" -e "CALL mysql.rds_stop_replication; CALL mysql.rds_reset_external_source;"
+   
+   # RDS의 최신 Binlog 파일명과 Position을 공백 없이 추출
+   BINLOG_STATUS=$(mysql -h "$RDS_HOST" -u "$RDS_USER" -p"$RDS_PASS" -Nse "SHOW BINARY LOG STATUS;")
+   LOG_FILE=$(echo "$BINLOG_STATUS" | awk '{print $1}')
+   LOG_POS=$(echo "$BINLOG_STATUS" | awk '{print $2}')
+   
+   echo "✅ RDS 최신 Binlog 좌표 추출 성공: File=${LOG_FILE}, Pos=${LOG_POS}"
+   
+   echo "=========================================="
+   echo " [Step 5] EC2 MySQL 역방향 복제 시작 (1분 롤백 파이프라인)"
+   echo "=========================================="
+   docker exec "$EC2_CONTAINER" mysql -u root -p"$EC2_PASS" -e "
+   CHANGE REPLICATION SOURCE TO
+     SOURCE_HOST='${RDS_HOST}',
+     SOURCE_PORT=3306,
+     SOURCE_USER='${REVERSE_USER}',
+     SOURCE_PASSWORD='${REVERSE_PASS}',
+     SOURCE_LOG_FILE='${LOG_FILE}',
+     SOURCE_LOG_POS=${LOG_POS},
+     SOURCE_SSL=1;
+   START REPLICA;
+   "
+   
+   # 역방향 복제 상태 즉시 검증
+   REPL_IO=$(docker exec "$EC2_CONTAINER" mysql -u root -p"$EC2_PASS" -e "SHOW REPLICA STATUS\G" | grep "Replica_IO_Running:" | awk '{print $2}')
+   REPL_SQL=$(docker exec "$EC2_CONTAINER" mysql -u root -p"$EC2_PASS" -e "SHOW REPLICA STATUS\G" | grep "Replica_SQL_Running:" | awk '{print $2}')
+   
+   if [ "$REPL_IO" = "Yes" ] && [ "$REPL_SQL" = "Yes" ]; then
+     echo "🎉 [성공] 무중단 트래픽 전환 및 역방향 복제 가동 완료!"
+   else
+     echo "⚠️ [주의] 역방향 복제 스레드 확인 필요 (IO: $REPL_IO, SQL: $REPL_SQL)"
+   fi
+   ```
+   </details>
+
 6. 복제 분리 및 단독 인스턴스 승격
    > 모든 WAS 트래픽이 RDS로 전환되고 EC2 MySQL의 활성 커넥션이 0개가 된 것을 확인한 후 복제 종료
    ```SQL
@@ -360,9 +449,37 @@ SHOW BINARY LOG STATUS;
    ```
 
 ### 장애 발생 시 롤백
-RDS로 전환 직후 HikariCP 커넥션 이슈나 성능 병목이 관찰될 경우
-- `CALL mysql.rds_reset_external_source;` 실행 전까지는 EC2 MySQL의 원본 데이터가 보존되어 있다.
-- Spring Boot의 DB_URL을 기존 `jdbc:mysql://mysql:3306/...`로 복구하고 Spring Boot 컨테이너를 재시작하여 복귀한다.
+<details>
+<summary> 긴급 롤백 자동화 스크립트 </summary>
+
+```
+#!/usr/bin/env bash
+set -euo pipefail
+
+EC2_CONTAINER="mysql"
+EC2_PASS="${MYSQL_ROOT_PASSWORD}"
+WAS_ADMIN_URL="http://localhost:8080/internal/admin/migration"
+
+echo "🚨 [긴급] EC2 MySQL로 롤백을 시작합니다..."
+
+# 1. WAS 라우팅 타깃을 즉시 EC2로 원복
+echo "1. WAS DB 라우팅 타깃 복구 중..."
+curl -s -X POST "${WAS_ADMIN_URL}/switch?target=EC2" > /dev/null
+echo "✅ WAS 타깃 EC2 복구 완료"
+
+# 2. EC2 MySQL 쓰기 락 해제
+echo "2. EC2 MySQL 쓰기 잠금 해제 중..."
+docker exec "$EC2_CONTAINER" mysql -u root -p"$EC2_PASS" -e "SET GLOBAL read_only = OFF;"
+echo "✅ EC2 MySQL read_only 해제 완료"
+
+# 3. 역방향 복제 중단
+echo "3. 역방향 복제 중단 중..."
+docker exec "$EC2_CONTAINER" mysql -u root -p"$EC2_PASS" -e "STOP REPLICA; RESET REPLICA ALL;"
+echo "✅ 역방향 복제 정리 완료"
+
+echo "🎉 [완료] 시스템이 이전 EC2 환경으로 정상 롤백되었습니다."
+```
+</details>
 
 <br>
 
