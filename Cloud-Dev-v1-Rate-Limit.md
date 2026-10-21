@@ -54,7 +54,7 @@ limit_req_status 429;
 
 로컬 Docker에서 여러 API가 같은 3요청/초, burst 10 한도를 사용하는지 확인했다. 처음 11건 통과 후 429, 같은 IP의 사용자별 한도 구분, 토큰과 경로 변경에 의한 우회 거절, 요청 본문 수신 전 차단과 백엔드 미전달을 확인했다.
 
-JWT 검증에 필요한 메인 설정은 `nginx/main/nginx.conf`에서 관리하고, 사용자별 제한 파일은 `nginx/rate-limit/`에 둔다. 기본 `docker-compose.yml`에 적용하며 로컬도 같은 설정을 사용한다. `docker-compose.awslogs.yml`은 로그 전송만 담당한다.
+JWT 검증에 필요한 메인 설정과 사용자별 제한 파일은 `nginx/` 한 디렉터리에서 관리한다. 기본 `docker-compose.yml`에 적용하며 로컬도 같은 설정을 사용한다. `docker-compose.awslogs.yml`은 로그 전송만 담당한다.
 
 이 측정은 한 계정의 그룹 생성 반복에서 OOM 방지를 확인한 결과다. 정상 사용자 흐름의 429 여부와 정상 혼합 트래픽 성능은 별도 검증 대상이다. 사용자 ID가 없는 DoS 공격은 Nginx 앞단에서 차단하는 범위다.
 
