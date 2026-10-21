@@ -29,6 +29,8 @@ janna
 
 ## 클라우드 개발
 
+### v1
+
 - [[v1 Dockerfile|Cloud-Dev-v1-Dockerfile]]
 - [[v1 IaC 도입 및 구성|Cloud-Dev-1st-IaC]]
 - [[v1 SLI/SLO 설계|Cloud-Dev-1st-SLI-SLO]]
@@ -36,12 +38,13 @@ janna
 - [[v1 정상 트래픽 부하테스트|Cloud-Dev-v1-Load-Test]]
 - [[v1 Nginx 사용자별 요청 제한|Cloud-Dev-v1-Rate-Limit]]
 
-### CI
-
 - [[v1 CI - FE|Cloud-Dev-1st-CI-FE]]
 - [[v1 CI - BE|Cloud-Dev-1st-CI-BE]]
 - [[v1 CI - AI|Cloud-Dev-1st-CI-AI]]
-
-### CD
-
 - [[v1 CD|Cloud-Dev-1st-CD]]
+
+### v2
+
+- [[v2 IaC 구성|Cloud-Dev-v2-IaC]]
+- [[v1에서 v2로 마이그레이션|Cloud-Dev-v2-Migration]]
+  - [[v2 스테이징 구축과 트래픽 전환|Cloud-Dev-v2-Staging]]
