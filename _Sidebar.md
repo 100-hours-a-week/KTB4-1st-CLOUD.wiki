@@ -16,7 +16,7 @@
 ### v1
 
 - [[v1 Dockerfile|Cloud-Dev-v1-Dockerfile]]
-- [[v1 IaC 도입 및 구성|Cloud-Dev-1st-IaC]]
+- [[v1 인프라 구성|Cloud-Dev-v1-Infra]]
 - [[v1 SLI/SLO 설계|Cloud-Dev-1st-SLI-SLO]]
 - [[v1 Docker Compose 인프라의 문제점과 한계|Cloud-Dev-v1-Limitations]]
 - [[v1 정상 트래픽 부하테스트|Cloud-Dev-v1-Load-Test]]
@@ -29,9 +29,8 @@
 
 ### v2
 
-- [[v2 IaC 구성|Cloud-Dev-v2-IaC]]
+- [[v2 인프라 구성|Cloud-Dev-v2-Infra]]
 - [[v1에서 v2로 마이그레이션|Cloud-Dev-v2-Migration]]
-  - [[v2 스테이징 구축과 트래픽 전환|Cloud-Dev-v2-Staging]]
 
 ### 개별 문서
 
