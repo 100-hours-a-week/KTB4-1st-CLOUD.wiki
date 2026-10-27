@@ -1,6 +1,5 @@
 # 1. 1차 배포 상황
 
-> [!IMPORTANT]
 > 문제 정의: 스타트업 서비스를 저렴하고 빠르게 배포해야 한다.
 
 ## 1) 회사 상황 및 제약 조건
@@ -16,13 +15,12 @@
 
 기준
 
-> [!IMPORTANT]
 > 1. 적은 비용
 > 2. 빠르게 배포(적은 운영 복잡도)
 
 ### 장애 허용 수준
 
-1차 배포에서는 **장애로 인해 서비스 제공이 잠시 중단되어도 괜찮다**고 판단했다.
+1차 배포에서는 장애로 인해 서비스 제공이 잠시 중단되어도 괜찮다고 판단했다.
 
 우리 서비스는 초기에 부트캠프 내부에서만 폐쇄적으로 배포되므로 서비스가 중단되더라도 큰 문제가 발생하지 않기 때문이다.
 
@@ -47,10 +45,6 @@
 > 평균 RPS = 하루 총 요청 수 ÷ 트래픽 집중 시간(초)
 
 ### 1차 핵심 User Flow
-
-<details>
-<summary> **1차 핵심 User Flow (클릭하여 펼치기)** </summary>
-<div markdown="2">
 
 #### 신규 유저 Flow (DAU의 70%)
 
@@ -82,9 +76,6 @@
 | 재방문          | 30%  | 10.1      |
 | **가중 평균** | 100% | **21.23** |
 
-</div>
-</details>
-
 ### 평균 RPS 계산
 
 ```
@@ -106,7 +97,6 @@
 
 ## 1) 온프레미스 vs 클라우드
 
-> [!IMPORTANT]
 > 우리 서비스는 클라우드 서비스를 사용해 1차 배포한다.
 
 - 배포는 크게 온 프레미스와 클라우드 서비스로 나뉜다.
@@ -118,7 +108,6 @@
 
 ## 2) CSP
 
-> [!IMPORTANT]
 > 단일 인스턴스를 사용했을 때, CSP 간 비용 차이가 크지 않으므로 빠른 배포를 위해 팀원의 경험이 있는 AWS를 사용해 배포한다.
 
 1. 우리 서비스는 DAU가 30명이므로 하나의 인스턴스를 사용할 것이다. 그런데 하나의 인스턴스만을 사용할 때의 CSP 간의 비용 차이가 적었다.(하단 비용 표 참조) 따라서 '적은 비용'이라는 기준에서는 CSP를 고를 수 없다고 판단했다.
@@ -126,9 +115,7 @@
 
 - 따라서 CSP로 AWS를 선택했다.
 
-<details>
-<summary>**대표 클라우드 3사 t3.medium 급 인스턴스 비교 (클릭하여 펼치기)**</summary>
-<div markdown="1">
+### 대표 클라우드 3사 t3.medium 급 인스턴스 비교
 
 - 대상: 대표 CSP 3사(AWS, Azure, GCP)
 - 기준 조건: Ubuntu, 온디맨드(Pay-As-You-Go), 한 달 730시간 가동, 순수 컴퓨팅 인스턴스 비용만 고려
@@ -145,12 +132,8 @@
 - e2-medium은 공유 코어 방식이라 물리 서버에 여유가 있는 한, 계속해서 버스트할 수 있다.
 - 우리 서비스는 특정 시간대에 사용되는 구조를 가지므로 크레딧은 중요한 요소가 아니라고 판단했다.
 
-</div>
-</details>
-
 ## 3) 인스턴스 개수
 
-> [!IMPORTANT]
 > 초기 배포에서는 단일 EC2 인스턴스를 사용하는 것이 가장 경제적이고 단순하다.
 
 - 우리 서비스는 적은 수의 사용자가 사용(평균 RPS 0.076)하므로 적은 비용으로 배포해야 하고, 빠르게 배포해야 하므로 하나의 인스턴스에 모든 애플리케이션을 배포하는 것이 좋다고 판단했다.
@@ -159,7 +142,6 @@
 
 ## 1) 컨테이너화
 
-> [!IMPORTANT]
 > 1대의 EC2 안에 여러 애플리케이션을 구동하면서 발생하는 환경 충돌과 장애 전파를 방지하기 위해 컨테이너 가상화 기술로 Docker를 사용한다.
 
 - 단일 EC2 인스턴스 위에 백엔드(Java/Spring), AI(Python/FastAPI), 프론트엔드(React), 데이터베이스(PostgreSQL), 캐시(Redis) 등 다양한 애플리케이션을 동시에 배포하고 운영해야 한다.
@@ -169,13 +151,71 @@
 ## 2) 컴포넌트별 배포 방식
 
 - 프론트엔드
-  - 프론트엔드는 정적 파일을 빌드하여 CSR 방식으로 배포한다. 따라서 React를 위해 Node.js 서버를 상시 구동할 필요가 없다.
-  - [결론]
-    - vercel은 팀 프로젝트는 유로이고, Github Pages는 SPA 접근 시 문제 해결이 필요하므로 선택하지 않았다.
+
+<details>
+<summary> FE 배포 방식 </summary>
+
+### EC2 Nginx
+- **특징**
+    - EC2 디스크에 저장된 빌드 파일을 Nginx 프로세스가 읽어서 HTTP 응답
+    - 비용: EC2 인스턴스 비용(유료 자원 소모)
+    - 캐싱 및 속도: EC2 리전에 의존
+    - SSL/TLS 인증서: 인증서를 Nginx에 직접 세팅하고 주기적 갱신 필요
+    - CI/CD: EC2로 빌드 파일 전송
+    - SSR: Node.js 컨테이너 추가
+- **단점**
+    - 배포 시 EC2에 파일을 전송하는 작업 필요
+    - 사용자가 늘어나면 FE 정적 파일 전송이 EC2 인스턴스의 네트워크 대역폭을 사용해서 BE API 응답 속도에 악영향
+    - 인스턴스에 문제가 생기면 FE 화면도 노출되지 않아 점검 중 안내 등 불가
+
+### AWS S3 + CloudFront
+- **특징**
+    - S3 버킷에 빌드 파일 업로드 후 CloudFront 엣지 캐싱
+    - 비용: 거의 무료(프리티어 1TB/월)
+    - 캐싱 및 속도: 글로벌 로케이션 캐싱, 빠름
+    - SSL/TLS 인증서: AWS ACM으로 관리(자동 갱신)
+    - CI/CD: S3로 sync 후 캐시 무효화
+    - SSR: Lambda 추가
+- **단점**
+    - 배포 시 S3에 파일을 전송하는 작업 필요
+    - S3 버킷 정책 관리
+
+### Vercel
+- **특징**
+    - Git Push 시 자동 빌드 및 글로벌 Edge Network 배포
+    - 비용: Hobby(개인/학습용) 티어 100GB/월 무료, 상업적 이용 시 유료
+    - 캐싱 및 속도: 글로벌 엣지 네트워크 기본 탑재, 빠름
+    - SSL/TLS 인증서: 도메인 연결 시 자동 발급 및 갱신
+    - CI/CD: GitHub 레포 연동하면 끝
+    - SSR: 지원
+- **단점**
+    - 상업적 프로젝트나 팀 프로젝트(GitHub Organization)는 비용 발생
+    - 월간 대역폭 100GB 초과 시 서비스 일시 정지
+
+### Github Pages
+- **특징**
+    - GitHub 레포의 특정 브랜치/정적 파일 호스팅
+    - 비용: 100GB/월 무료
+    - 캐싱 및 속도: 글로벌 CDN이 탑재되어 있으나 설정 제약이 있어 보통 수준
+    - SSL/TLS 인증서: 자동 발급 및 갱신
+    - CI/CD: GitHub Actions 템플릿 제공
+    - SSR: 미지원
+- **단점**
+    - SPA 라우팅 주소로 직접 접근하거나 새로고침 시 404 에러 발생 위험으로 우회 설정 필요
+    - 월간 대역폭 100GB 초과 시 서비스 일시 정지
+    - 저장소가 public이어야 하며 private 저장소 배포는 유료 플랜 필요
+    </details>
+1. 지금 1차 배포에서는 유저가 30~100명이라 월간 대역폭 100GB에 미치지 않을 것이기에 토큰 한도는 고려하지 않아도 된다.
+2. 저장소는 public이지만, 팀 프로젝트(organization)이기 때문에 vercel은 추가 비용(팀원 한 명당 20$/월)이 발생하기에 탈락이다.
+3. GitHub Pages는 404 우회 설정이 필요한 점에서 복잡도가 증가하는데, 편의성도 있지만 복잡도가 더 클 것으로 판단해서 탈락이다.
+4. CloudFront는 최대 장점이 글로벌 캐싱인데, [바꾸까]는 국내 거주자만 사용할 서비스이기 때문에 필요 없다.
+5. 따라서 CloudFront와 Nginx는 현재 규모에서 크게 차이가 없다고 판단했다.
+6. 다만, S3 버킷 정책을 FE 배포만을 위해 따로 관리하는 것보다는 Docker Compose로 다른 구성 요소들과 묶어서 한 번에 관리하는 게 더 편리하고 한눈에 구조를 이해하기 쉬울 것이다.
+7. 결론적으로 Nginx 선정
 - 백엔드 & AI 서버
   - Java와 Python의 서로 다른 런타임 의존성 충돌을 방지하며, 외부 LLM을 호출하는 AI 서버의 병목이 백엔드로 전파되지 않아야 한다.
   - [결론] 따라서 백엔드와 AI 서버는 각각 독립된 Docker 컨테이너로 배포한다.
-- DB(MySQL, Redis)
+- DB(MySQL, MongoDB, Redis)
   - 컨테이너는 종료 시 내부 데이터가 소멸된다. 관리형 서비스를 사용하면 추가 비용이 발생된다.(RDS 월 $21)
   - [결론] 비용 절감을 위해 DB와 Redis를 각각 컨테이너로 직접 띄우되, 인스턴스의 디스크(EBS)와 볼륨을 연결해 데이터 영속성을 보장한다.
 
@@ -198,6 +238,12 @@
 - **MySQL: 256MB**
     
     - BufferPool 축소, 최대 Connection 제한 등 설정으로 220MB 선에서 부팅 예상
+
+- **MongoDB: 512MB**
+    
+    - WiredTiger 엔진의 내부 캐시 하한선이 216MB
+    - 캐시 외에 엔진 바이너리와 스택, 연결 메모리가 추가되어 실제 약 500MB까지 점유
+    - 강제로 축소할 수도 있지만, 리눅스 Swap 메모리 설정을 고려하는 등 OOM Kill을 방지하는 복잡도가 증가하기에 안정적으로 최소 512MB 확보
 
 - **FastAPI: 512MB**
     
@@ -240,7 +286,6 @@ small과 medium을 현재 상황에서 명확히 결정하기에는 개발 팀�
 
 ## 5) 다중 컨테이너 관리
 
-> [!IMPORTANT]
 > 여러 컨테이너를 선언적으로 일괄 제어하고 환경 설정 실수를 방지하기 위해 Docker Compose를 사용한다.
 
 - 개별 \`docker run\`으로 관리하면 포트/볼륨/환경변수 등 복잡한 CLI 옵션 누락으로 휴먼 에러가 발생하기 쉽고, DB가 실행되기 전 백엔드가 먼저 시작되는 등의 컨테이너 간 실행 순서와 내부 네트워크 연결을 일일이 수동 관리해야 하는 문제가 있다.
@@ -254,11 +299,12 @@ small과 medium을 현재 상황에서 명확히 결정하기에는 개발 팀�
 
 EBS 마운트 경로 아래 디렉터리 생성
 ```
-sudo mkdir -p /data/mysql /data/nginx/conf.d /data/nginx/certbot /data/frontend
+sudo mkdir -p /data/mysql /data/mongodb /data/nginx/conf.d /data/nginx/certbot /data/frontend
 ```
 컨테이너 내부 UID에 맞춘 권한 설정
 ```
 sudo chown -R 999:999 /data/mysql
+sudo chown -R 999:999 /data/mongodb
 sudo chmod 755 /data/frontend
 ```
 </div>
@@ -309,6 +355,34 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+    networks:
+      - backend-net
+
+  # 채팅 DB
+  mongodb:
+    image: mongo:7.0
+    container_name: mongodb
+    restart: unless-stopped
+    stop_grace_period: 30s
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD}
+      TZ: Asia/Seoul
+    # WiredTiger 캐시를 256MB로 명시적 제한하여 OOM Crash 방지
+    command: ["mongod", "--wiredTigerCacheSizeGB", "0.25"]
+    volumes:
+      - /data/mongodb:/data/db
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --eval 'db.adminCommand(\"ping\")' --quiet"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    logging: *default-logging
     networks:
       - backend-net
 
@@ -368,7 +442,8 @@ services:
       - SPRING_PROFILES_ACTIVE=prod
       - SPRING_DATASOURCE_URL=jdbc:mysql://mysql:3306/${MYSQL_DATABASE}?useSSL=false&allowPublicKeyRetrieval=true
       - SPRING_DATASOURCE_USERNAME=${MYSQL_USER}
-      - SPRING_DATASOURCE_PASSWORD=${MYSQL_PASSWORD}authSource=admin
+      - SPRING_DATASOURCE_PASSWORD=${MYSQL_PASSWORD}
+      - SPRING_DATA_MONGODB_URI=mongodb://${MONGO_INITDB_ROOT_USERNAME}:${MONGO_INITDB_ROOT_PASSWORD}@mongodb:27017/${MONGO_DATABASE}?authSource=admin
       - SPRING_DATA_REDIS_HOST=redis
       - SPRING_DATA_REDIS_PORT=6379
       - SPRING_DATA_REDIS_PASSWORD=${REDIS_PASSWORD}
@@ -379,6 +454,8 @@ services:
     depends_on:
       mysql:
         condition: service_healthy # MySQL 핑 응답 확인 후 구동 시작
+      mongodb:
+        condition: service_healthy
       redis:
         condition: service_healthy
       fastapi:
@@ -436,6 +513,8 @@ networks:
 </div>
 </details>
 
+<img width="835" height="671" alt="Image" src="https://github.com/user-attachments/assets/a1d4a4ff-6090-4755-baac-65283986e2cf" />
+
 
 # 4. AWS 환경 배포 및 운영
 
@@ -449,7 +528,6 @@ networks:
 
 ### (1) VPC와 서브넷
 
-> [!IMPORTANT]
 > 우리 서비스는 하나의 인스턴스로 배포하므로 AWS의 기본 VPC와 서브넷을 사용한다.
 
 ### (2) 보안 그룹 인바운드 최소화
@@ -637,7 +715,6 @@ AWS Account
 
 ### (1) 접속 주소 고정
 
-> [!IMPORTANT]
 > 사용자가 우리 서비스를 기억하기 쉬운 고정된 주소로 들어와야 하므로, 도메인을 구매하여 고정 IP(Elastic IP)에 연결한다.
 
 - 사용자는 IP주소가 아닌 기억하기 쉬운 도메인 주소로 접근할 수 있어야 한다.
@@ -645,7 +722,6 @@ AWS Account
 
 ### (2) HTTPS
 
-> [!IMPORTANT]
 > 추가 인프라 비용을 발생시키지 않고 빠른 배포를 위해, ALB나 CloudFront 대신 EC2 내부의 Nginx와 Let's Encrypt(Certbot)를 사용하여 HTTPS를 적용한다.
 
 - **ALB + ACM**: ACM 무료 인증서 지원 및 관리가 편하지만, ALB 기본 요금(월 약 $16~$22)이 발생하여 비용 측면에서 불리하고, 단일 인스턴스 환경에서 로드밸런싱이 불필요하여 제외함
@@ -674,14 +750,12 @@ AWS Account
 
 ### (1) DB 데이터 영속성 보존
 
-> [!IMPORTANT]
 > 비용을 줄이기 위해, RDS 같은 관리형 DB를 쓰지 않고 컨테이너로 직접 띄우되, 컨테이너 종료 시 데이터 소멸을 막기 위해 EC2의 기본 EBS 볼륨을 마운트하여 추가 비용 없이 데이터 영속성을 보장한다.
 
 - PostgreSQL RDS 월 비용(서울): 인스턴스(t4g.micro, $0.0250/시간 * 730시간 = $18.25) + 스토리지($0.131/GB * 20GB = 2.62) = $20.87 [RDS 비용 문서](https://aws.amazon.com/ko/rds/postgresql/pricing/?pg=pr&loc=3)
 
 ### (2) 사용자 업로드 사진 저장
 
-> [!IMPORTANT]
 > 사용자 업로드 사전을 저장하기 위해, 저렴한 수 있는 S3를 사용한다.
 
 [EBS 비용](https://aws.amazon.com/ko/ebs/pricing/)<br>
@@ -694,7 +768,6 @@ S3에 비해 EBS가 3배 이상 비용이 크기 때문에 S3로 결정한다.
 
 ### (3) 컨테이너 이미지 저장
 
-> [!IMPORTANT]
 > 퍼블릭 이미지 배포 시 세 도구 모두 무료이므로, 별도의 외부 계정 연동이나 시크릿 발급 없이 빠르고 편리하게 GitHub 생태계에서 관리할 수 있는 GHCR을 사용한다.
 
 - Public 컨테이너 레지스트리, 소수의 docker 이미지 빌드/업로드 조건에서는 [Docker hub](https://www.docker.com/pricing/), [AWS ECR](https://aws.amazon.com/ko/ecr/pricing/), [GHCR](https://docs.github.com/ko/billing/concepts/product-billing/github-packages) 세 컨테이너 레지스트리 모두 무료
@@ -702,7 +775,6 @@ S3에 비해 EBS가 3배 이상 비용이 크기 때문에 S3로 결정한다.
 
 ### (4) 메트릭 기반 장애 인지
 
-> [!IMPORTANT]
 > 프로메테우스나 그라파나 같은 별도 모니터링 툴 구축은 리소스 낭비와 운영 복잡도가 커지므로, 추가 비용과 설치 없이 EC2의 CPU/메모리/네트워크 상태를 기본 제공하는 AWS CloudWatch 기본 메트릭과 알람을 사용한다.
 
 # 5. 1차 배포 구조의 한계

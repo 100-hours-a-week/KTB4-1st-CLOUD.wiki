@@ -11,22 +11,6 @@
 - [[3단계. CD(지속적 배포) 파이프라인 설계|Cloud-Design-3rd]]
 - [[4단계. 컨테이너 기반 서비스 확장 및 운영 자동화 설계|Cloud-Design-4th]]
 
-### 개별 문서
-
-tobby
-
-- [[1단계|Cloud-Design-1st-tobby]]
-- [[2단계|Cloud-Design-2nd-tobby]]
-- [[3단계|Cloud-Design-3rd-tobby]]
-- [[4단계|Cloud-Design-4th-tobby]]
-
-janna
-
-- [[1단계|Cloud-Design-1st-janna]]
-- [[2단계|Cloud-Design-2nd-janna]]
-- [[3단계|Cloud-Design-3rd-janna]]
-- [[4단계|Cloud-Design-4th-janna]]
-
 ## 클라우드 개발
 
 ### v1
@@ -48,3 +32,19 @@ janna
 - [[v2 IaC 구성|Cloud-Dev-v2-IaC]]
 - [[v1에서 v2로 마이그레이션|Cloud-Dev-v2-Migration]]
   - [[v2 스테이징 구축과 트래픽 전환|Cloud-Dev-v2-Staging]]
+
+### 개별 문서
+
+tobby
+
+- [[1단계|Cloud-Design-1st-tobby]]
+- [[2단계|Cloud-Design-2nd-tobby]]
+- [[3단계|Cloud-Design-3rd-tobby]]
+- [[4단계|Cloud-Design-4th-tobby]]
+
+janna
+
+- [[1단계|Cloud-Design-1st-janna]]
+- [[2단계|Cloud-Design-2nd-janna]]
+- [[3단계|Cloud-Design-3rd-janna]]
+- [[4단계|Cloud-Design-4th-janna]]

@@ -153,21 +153,22 @@ CI 환경은 아래 세 가지로 나뉜다.
 **브랜치와 태그**
 
 - feat -> dev PR: 정적 분석, 단위 테스트, 빌드, docker image build
-- dev push(merge): 통합 이미지 빌드/push (태그: dev- < commit SHA >, dev-latest)
-  -> 로컬/개인 EC2에서 dev-latest pull 받아 docker-compose로 동작 검증
-- dev -> main (주 1회, 정기 배포): 전체 테스트 후 Semantic Version 태그로 이미지 빌드/push/배포
-- hotfix -> main (수시, 긴급 배포): 절대 실패 불가 기능(채팅하기, 교환 제안) 영향 버그 대상. patch 버전(e.g. 1.0.1) 태그로 즉시 배포 후 dev에도 반영
+- dev push(merge): 통합 이미지 빌드/push (태그: latest, dev-\<short SHA\>)
+  -> 로컬/개인 EC2에서 latest pull 받아 docker-compose로 동작 검증
+- dev -> main (정기 배포): 전체 테스트 후 merge. 단, PR merge만으로는 이미지가 빌드되지 않으며, merge 후 release 태그(v*.*.*)를 push해야 Semantic Version 태그로 이미지 빌드/push/배포가 트리거된다.
+- hotfix -> main (수시, 긴급 배포): 절대 실패 불가 기능(채팅하기, 교환 제안) 영향 버그 대상. merge 후 patch 버전(e.g. v1.0.1) release 태그를 push해 즉시 배포하고, dev에도 반영
 - 지연 허용 기능(목록/상세조회, AI 기능 등) 버그는 hotfix가 아닌 다음 정기 배포(dev -> main)에 포함
+- release 태그는 GitHub Release 생성(Target: main, 새 태그 `v1.0.1` 형식 입력 후 Publish)으로 push한다. main으로 병합하는 시점과 배포용 이미지를 만드는 시점을 의도적으로 분리하기 위함이다.
 
 ## CI Trigger
 
-| Trigger             | 실행 항목                                 | 비고                                                                                                       |
-| ------------------- | ------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `feat -> dev` PR    | 정적 분석, 단위 테스트, 빌드, docker image build | 검증용, docker image push 없음                                                                                |
-| `dev` push(merge)   | docker image build, push              | 태그: dev-\<commit SHA\>, dev-latest                                                                       |
-| `dev -> main` PR    | 전체 테스트                                | 주 1회 정기 배포 전, 검증용                                                                                        |
-| `hotfix -> main` PR | 정적 분석, 단위 테스트, 빌드, docker image build | 긴급 버그 수정, 검증용, push 없음                                                                                   |
-| `main` push(merge)  | docker image build, push              | 태그: Semantic Version<br>메타데이터: 이미지 라벨에 빌드 타임스탬프, 커밋 작성자, Git SHA를 OCI(Open Container Initiative) 표준으로 주입 |
+| Trigger                      | 실행 항목                 | 비고                                                                                                       |
+| ----------------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `feat -> dev` PR              | 정적 분석, 단위 테스트, 빌드, docker image build | 검증용, docker image push 없음                                       |
+| `dev` push(merge)             | docker image build, push  | 태그: latest, dev-\<short SHA\>                                                                           |
+| `dev -> main` PR              | 전체 테스트                | 정기 배포 전, 검증용                                                                     |
+| `hotfix -> main` PR           | 정적 분석, 단위 테스트, 빌드, docker image build | 긴급 버그 수정, 검증용, push 없음                                     |
+| release 태그(`v*.*.*`) push   | docker image build, push  | main push(merge)가 아닌 release 태그 push가 트리거. 태그: Semantic Version만 사용<br>메타데이터: 이미지 라벨에 빌드 타임스탬프, 커밋 작성자, Git SHA를 OCI(Open Container Initiative) 표준으로 주입 |
 
 - PR 단계에서는 merge가 거절되어 코드가 수정될 수 있으므로 Docker Image를 build만 하고 push하지 않는다.
 	- PR 단계에서 Docker Image를 build하는 이유는, PR 단계에서 build 실패를 확인하지 못하고 dev나 main에 merge되면 dev, main 브랜치가 배포 가능하지 않은 상태가 되어, 배포 가능한 상태와 그렇지 않은 상태를 따로 구분해야 하기 때문이다.
@@ -229,9 +230,11 @@ CI 환경은 아래 세 가지로 나뉜다.
     => Testcontainers 사용 시 리소스 낭비로 이어질 수 있어 필수적인지 고민해야 한다.
 3. 컨테이너 패키징
   - GitHub Hosted 러너에서 ARM64 타겟 이미지 생성 효율성을 위해 ARM64 전용 러너 라벨 지정
-  - BuildKit 캐시를 설정하여 레이어 빌드 시간 단축
-    => Dockerfile에서 소스 코드 복사 전에 패키지 정의 파일을 우선 복사 및 의존성 설치 명령어 배치
+  - Dockerfile에서 소스 코드 복사 전에 패키지 정의 파일을 우선 복사 및 의존성 설치 명령어 배치(의존성 레이어 분리)
     => 소스 코드가 수정되어도 레이어 캐시 유지
+    => v1에서 실제로 적용됨
+  - BuildKit cache mount는 v1 범위에서 제외
+    => v1 규모(적은 CI 실행 빈도)에서는 빌드 속도가 아직 문제가 아니라고 판단해, 이미지 크기 축소와 의존성 레이어 분리만 v1 최적화 대상으로 좁힘
 4. 보안 검증 게이트
   - 빌드된 컨테이너 이미지를 대상으로 Trivy 또는 Grype로 OS 패키지 및 라이브러리 취약점 검사
     => Trivy(약 8~15초, 캐시 활용 1.2초)와 Grype(약 9~20초, 캐시 활용 0.7초)는 검증 시간에 차이가 30% 정도 있지만 이미지 크기가 150MB 정도로 예상되는 현재 상황에서는 큰 차이가 없다.
@@ -266,11 +269,14 @@ CI 환경은 아래 세 가지로 나뉜다.
 ### docker image tag 정책
 
 > [!IMPORTANT]
-> - 배포 이미지(main push): commit SHA + Semantic Version(e.g. 1.0.0)
-> - dev 이미지(dev push): dev-commit SHA, 최신 버전은 dev-latest
+> - 배포 이미지(release 태그 `v*.*.*` push): Semantic Version(e.g. 1.0.0)만 태그로 사용
+> - dev 이미지(dev push): dev-\<short SHA\>, 최신 버전은 latest
 
-- `dev-latest`를 사용하는 이유는 로컬 테스트 시 편의를 위한 포인터로 사용하기 위함이다.
-- `commit SHA`를 사용하는 이유는 원본 커밋을 참조하는 불변값을 태그로 달아 추적하기 위함이다.
+- `latest`를 사용하는 이유는 로컬 테스트 시 편의를 위한 포인터로 사용하기 위함이다.
+- dev의 `commit SHA`를 사용하는 이유는 원본 커밋을 참조하는 불변값을 태그로 달아 추적하기 위함이다.
+- main은 dev나 hotfix에서만 병합되므로, main에 push되는 커밋은 항상 배포 가능한 버전이다. 그래서 매번 Semantic Version 태그를 부여하며, commit SHA는 태그 대신 아래 메타데이터에 기록해 추적한다.
+- 이미지 빌드 트리거는 main push(merge)가 아닌 release 태그(`v*.*.*`) push다. 버전을 코드 파일(`package.json`류)로 관리하면 매 배포마다 그 파일을 고치는 PR이 별도로 필요하지만, Git tag를 단일 진실 공급원으로 삼으면 그 절차가 사라진다.
+- 태그는 dev/hotfix -> main PR을 merge한 뒤 GitHub Release를 생성(Target: main, 태그 `v1.0.1` 형식)해 push한다. main으로 merge만 해서는 이미지가 만들어지지 않는다.
 
 #### Semantic Version 정책
 
@@ -298,17 +304,17 @@ CI 환경은 아래 세 가지로 나뉜다.
 
 > [!IMPORTANT]
 >  - 롤백을 위한 최신 5개(운영 버전을 포함)
->  - 테스트를 위한 dev 3개
+>  - 테스트를 위한 dev 2개
 
- - 롤백을 위한 최신 5개(운영 버전을 포함) - main 갱신(배포)마다 FIFO로 교체
-	- 일주일에 main에 병합하여 생성되는 이미지의 수는 3회(평일 2, 주말 1) 정도 예상된다.
-- 테스트용 dev 이미지 최신 3개 - dev push마다 FIFO로 교체, dev-latest는 그중 최신 것을 가리킨다.
+ - 롤백을 위한 최신 5개(운영 버전을 포함) - release 태그 push(배포)마다 FIFO로 교체
+	- 일주일에 release 태그 push로 생성되는 이미지의 수는 3회(평일 2, 주말 1) 정도 예상된다.
+- 테스트용 dev 이미지 최신 2개 - dev push마다 FIFO로 교체, latest는 그중 최신 것을 가리킨다.
 
 # 6. 실패 처리 정책
 
 ## 1) PR 단계 실패
 
-- RP시 CI: 정적 분석, 단위/전체 테스트, 빌드, Docker Image 빌드
+- PR시 CI: 정적 분석, 단위/전체 테스트, 빌드, Docker Image 빌드
 - PR 단계 CI가 실패하는 경우, 배포 가능한 코드만 통합해야 하므로 merge를 막음
 - 따로 알림은 발송하지 않고 PR 작성자가 확인
 
@@ -318,16 +324,13 @@ CI 환경은 아래 세 가지로 나뉜다.
 - dev push가 실패하는 경우, 운영에는 영향이 없으나 PR 단계에서 Docker Image 빌드를 통과했으므로, 1회 재시도 하며 실패 시 워크플로우 중단
 - 이후 인프라 담당자(tobby/janna)가 대응한다.
 
-## 2) main push 이후 실패
+## 3) release 태그 push 이후 실패
 
-- main push 이후 CI: 전체 테스트, Docker Image 빌드, Docker Image push
-- main push 단계가 실패하는 경우, 팀 디스코드에 Webhook으로 CI 실패 알림을 보낸다.
+- release 태그(`v*.*.*`) push 이후 CI: 전체 테스트, Docker Image 빌드, Docker Image push
+- release 태그 push 단계가 실패하는 경우, 팀 디스코드에 Webhook으로 CI 실패 알림을 보낸다.
 - 알림을 확인한 인프라 담당자(tobby/janna)가 대응한다.
 
-**main push 실패 대응 정책**
+**release 태그 push 실패 대응 정책**
 
-- main push를 실패해도 실제 이미지 registry에 push되지 않으므로 운영 서버에는 문제가 없다.(롤백 필요 없음)
-- main push 실패 알림을 받은 인프라 담당자는 로그 확인 후 원인을 파악하여 해결 후 워크플로우를 재실행한다.
-
-
-
+- release 태그 push가 실패해도 실제 이미지 registry에 push되지 않으므로 운영 서버에는 문제가 없다.(롤백 필요 없음)
+- 실패 알림을 받은 인프라 담당자는 로그 확인 후 원인을 파악하여 해결한 뒤, 필요하면 태그를 다시 push하거나 워크플로우를 재실행한다.
