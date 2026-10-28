@@ -17,7 +17,7 @@
 | 환경별 데이터 접근 분리    | 별도 VPC, state, SSM 경로와 접근 권한                               | 애플리케이션에 해당 환경의 저장소 주소와 인증 설정 전달                  |
 | 개발 환경 비용 절감      | 개발 데이터 EC2 한 대에 MySQL, Valkey, Kafka 통합 및 개발 환경 인스턴스 성능 축소 | 운영 저장소와 분리된 개발용 컨테이너 실행                          |
 
-## 환경과 관리 범위
+## 서비스 환경과 배포 방식
 
 - staging: prod와 같은 플랫폼과 서비스 용량을 사용하며, 네트워크와 데이터 저장소는 별도 생성
 
@@ -28,34 +28,10 @@
 | staging | DB 이관과 롤백 시험    | BE, FE, AI 각각 2 / 4  | prod와 동일 환경 복제 구성                                              |
 
 - 환경별 VPC, state, SSM 경로와 접근 권한 분리, 애플리케이션 설정도 같은 환경의 데이터 저장소를 참조해야 함
-- 애플리케이션 EC2 한 대에 해당 서비스 태스크 한 개 배치 (t4g.small)
-
-<details>
-<summary>Terraform 관리 범위와 DNS 변경 시 확인 사항</summary>
-
 - prod 업로드 버킷은 v1 state에서 관리, v2는 참조와 CloudFront 접근 정책 관리
-- dev와 staging 업로드 버킷은 각 환경에서 생성
 - prod 서비스 DNS는 수동 관리, dev와 staging은 `publish_service_dns`로 생성 여부 결정
-
-| 대상 | 관리 방식 | 변경 시 확인 |
-|---|---|---|
-| prod 서비스 도메인 `bakkucca.com`, `www.bakkucca.com` | 수동 전환, v2의 서비스 DNS 리소스에서 제외 | 실제 레코드와 대상 CloudFront 확인 |
-| dev, staging 서비스 도메인 | Terraform, 모듈의 `publish_service_dns` 조건 사용 | A, AAAA Alias 대상 확인 |
-| `origin.<서비스 도메인>` | 플랫폼의 ALB 원본 레코드로 관리 | 수동 변경이 있으면 plan의 원상 복구 여부 확인 |
-| 모든 환경의 CloudFront 원본과 경로별 동작 | Terraform | 콘솔에서 변경한 원본, 동작도 plan과 대조 |
-
-</details>
-
-## 서비스 실행과 배포
-
-- 두 AZ에 분산 배치하고 동일 서비스의 태스크를 EC2 한 대에 한 개씩 실행
 - Terraform은 최초 서비스를 생성하고 이후 이미지와 태스크 정의 배포는 CI/CD가 관리
-- Terraform 재적용 시 배포 결과와 자동 확장 대수를 유지하도록 해당 속성의 변경을 무시
-
-- 운영, 스테이징: 서비스별 태스크 2개 유지, 배포 중 최대 4개 실행
-- 개발: 서비스별 태스크 1개 유지, 배포 중 최대 2개 실행
-- 운영 애플리케이션 EC2: 평상시 총 6대, 세 서비스 동시 배포 시 최대 12대, Kafka EC2는 별도
-- 개발 애플리케이션 EC2: 평상시 총 3대, 데이터 EC2 1대는 별도
+- Terraform 재적용 시 배포 결과와 자동 확장 대수를 유지하도록 해당 속성의 변경을 무시함
 - GitHub Actions와 CodeDeploy: 이후 이미지 배포와 트래픽 전환
 
 ### 운영 배포 흐름
@@ -71,7 +47,7 @@
 - 개발도 같은 방식으로 1대 → 최대 2대 → 1대, 구버전 유지 시간은 1분
 
 <details>
-<summary>ECS 배치 설정과 Terraform의 배포 관리 경계</summary>
+<summary>ECS 배치 설정과 Terraform의 배포 관리</summary>
 
 |항목|설정과 동작|
 |---|---|
@@ -164,10 +140,10 @@
 | 항목 | prod | dev | staging |
 |---|---|---|---|
 | DB | RDS MySQL 8.4, Multi-AZ, `db.t4g.small` | MySQL 8.4 컨테이너 | prod와 동일 |
-| RDS 저장소 | gp3 100GiB, 자동 확장 최대 500GiB, 백업 7일과 삭제 방지 | 해당 없음 | prod와 동일 |
+| 저장소 설정 | gp3 100GiB, 자동 확장 최대 500GiB, 백업 7일과 삭제 방지 | gp3 EBS 10GiB, 루트 디스크와 분리 | prod와 동일 |
 | 캐시 | Serverless Valkey 8, TLS와 전용 사용자 인증 | Valkey 8 standalone, `default` 사용자와 TLS 미사용 | prod와 동일 사양, 별도 생성 |
-| Kafka | 전용 EC2 | 데이터 EC2의 Kafka 컨테이너 | prod와 동일 사양, 별도 생성 |
-| v1 연결 | 기존 피어링과 서비스별 접근 규칙 | 없음 | prod와 동일 |
+| Kafka | 전용 EC2에 구성 | 데이터 EC2의 Kafka 컨테이너 | prod와 동일 |
+| v1 연결 | 피어링과 서비스별 접근 규칙 | 없음 | prod와 동일 |
 
 - prod와 staging RDS: 같은 모듈과 기본 사양 사용, 환경별 별도 인스턴스와 네트워크
 - 운영 DB: Multi-AZ, 백업과 삭제 방지 설정 사용
@@ -194,8 +170,7 @@
 <details>
 <summary>v1과 캐시를 공유할 때의 접속 설정</summary>
 
-- 기존 피어링 재사용, 캐시 SG에서 v1 SG의 TCP 6379, 6380 접근 허용
-- 연결을 시작하는 v1 SG에 캐시용 인바운드 추가 불필요
+- 피어링 사용, 캐시 SG에서 v1 SG의 TCP 6379, 6380 접근 허용
 - v1은 기존 GitHub Secret `ENV_FILE` → `.env.shared` → Compose 경로 사용, 별도 조회 스크립트 불필요
 - 접속값: `SPRING_DATA_REDIS_CLUSTER_NODES`, `SPRING_DATA_REDIS_SSL_ENABLED`, `SPRING_DATA_REDIS_USERNAME`, `SPRING_DATA_REDIS_PASSWORD`
 - 엔드포인트, 사용자는 Terraform 출력 사용, TLS는 `true`, 비밀번호는 prod SSM과 일치
@@ -215,6 +190,8 @@
 - 부팅 시 볼륨 마운트와 Docker Compose 설치 및 컨테이너 기동 자동화
 - SSM Session Manager로 관리, 재부팅 시 `bakkucca-data.service` 실행
 - Compose 파일은 root 전용 권한, 비밀값은 user data와 Terraform state에 기록하지 않음
+- AOF(Append Only File): 데이터 변경 명령을 파일에 기록하는 기능, Valkey가 재시작되면 이 기록으로 데이터를 복원함
+- noeviction: 메모리 한도에 도달해도 기존 키를 자동 삭제하지 않는 정책. 대신 메모리가 추가로 필요한 쓰기는 오류로 거절함. TTL이 지난 키는 정상적으로 만료됨
 
 - 변경 절차: [Terraform README](https://github.com/100-hours-a-week/KTB4-1st-CLOUD/blob/main/infra/v2/README.md)
 
